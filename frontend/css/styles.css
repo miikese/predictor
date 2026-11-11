@@ -1,0 +1,152 @@
+:root {
+  color-scheme: dark;
+  --ink: #f4f7f3;
+  --muted: #9ca8a0;
+  --surface: #151b18;
+  --surface-2: #1d2521;
+  --line: #303b35;
+  --accent: #c9ff61;
+  --warning: #ffd978;
+  --danger: #ff9b8f;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: #0c100e;
+  color: var(--ink);
+  min-height: 100vh;
+}
+
+.site-header,
+main,
+footer {
+  width: min(1120px, calc(100% - 32px));
+  margin-inline: auto;
+}
+
+.site-header {
+  min-height: 104px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+h1, h2, p { margin-top: 0; }
+h1 { margin-bottom: 0; font-size: clamp(1.8rem, 5vw, 2.6rem); letter-spacing: -.05em; }
+h2 { margin-bottom: .45rem; font-size: clamp(1.45rem, 4vw, 2.25rem); letter-spacing: -.035em; }
+
+.eyebrow {
+  margin-bottom: .35rem;
+  color: var(--accent);
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.status-pill,
+.count {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: .5rem .75rem;
+  color: var(--muted);
+  font-size: .8rem;
+}
+
+.banner {
+  margin-top: 24px;
+  padding: 14px 16px;
+  border: 1px solid #665b34;
+  border-radius: 12px;
+  background: #262316;
+  color: var(--warning);
+}
+
+.banner.live { border-color: #48642d; background: #182313; color: var(--accent); }
+
+.hero {
+  display: grid;
+  gap: 24px;
+  margin: 48px 0 64px;
+}
+
+.hero > div > p:last-child { color: var(--muted); max-width: 650px; line-height: 1.6; }
+
+.date-control {
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: .8rem;
+  font-weight: 700;
+}
+
+input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.league-list,
+.coverage-grid { display: grid; gap: 16px; margin-bottom: 64px; }
+
+.league-card,
+.coverage-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.league-title,
+.coverage-card { padding: 16px; }
+
+.league-title { background: var(--surface-2); }
+.league-title h3, .coverage-card h3 { margin: 0; font-size: 1rem; }
+.league-title p, .coverage-card p { margin: 4px 0 0; color: var(--muted); font-size: .82rem; }
+
+.match-row {
+  display: grid;
+  grid-template-columns: 72px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 15px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.kickoff, .match-status { color: var(--muted); font-size: .78rem; }
+.teams { display: grid; gap: 4px; font-weight: 650; }
+.score { color: var(--accent); font-variant-numeric: tabular-nums; }
+.empty { padding: 32px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); text-align: center; }
+.error { color: var(--danger); }
+
+.coverage-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.coverage-tags span { padding: 5px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: .72rem; }
+
+footer {
+  border-top: 1px solid var(--line);
+  padding: 28px 0 48px;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.5;
+}
+
+@media (min-width: 720px) {
+  .hero { grid-template-columns: 1fr 240px; align-items: end; }
+  .coverage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

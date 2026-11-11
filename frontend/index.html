@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="BetPredictor football match intelligence and calibrated forecasts">
+  <title>BetPredictor — Match Intelligence</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div>
+      <p class="eyebrow">Football intelligence</p>
+      <h1>BetPredictor</h1>
+    </div>
+    <span id="system-state" class="status-pill">Checking data…</span>
+  </header>
+
+  <main>
+    <section id="provider-banner" class="banner" aria-live="polite">Loading provider status…</section>
+
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Daily fixture desk</p>
+        <h2>Matches, organized without the noise.</h2>
+        <p>Live-provider and imported fixture data are normalized into one league-agnostic view.</p>
+      </div>
+      <label class="date-control">
+        Match date
+        <input id="match-date" type="date">
+      </label>
+    </section>
+
+    <section aria-labelledby="matches-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Schedule</p>
+          <h2 id="matches-heading">Matches</h2>
+        </div>
+        <span id="match-count" class="count">0 matches</span>
+      </div>
+      <div id="matches" class="league-list" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="coverage-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Transparency</p>
+          <h2 id="coverage-heading">Data coverage</h2>
+        </div>
+      </div>
+      <div id="coverage" class="coverage-grid" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Forecasts are estimates, not guaranteed outcomes. Data availability varies by competition.</p>
+    <p>If you gamble, do so responsibly and only where legal. Never risk money you cannot afford to lose.</p>
+  </footer>
+  <script src="/js/app.js" defer></script>
+</body>
+</html>
