@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"betpredictor/backend/internal/config"
 	"betpredictor/backend/internal/domain"
 	"betpredictor/backend/internal/httpapi"
+	"betpredictor/backend/internal/predictionengine"
 	"betpredictor/backend/internal/providers/apifootball"
 	"betpredictor/backend/internal/providers/csvimport"
 	"betpredictor/backend/internal/providers/footballdata"
@@ -72,10 +74,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return providerWindowReport(ctx, repo, providers, args)
 	case "backfill-results":
 		return backfillResults(ctx, repo, providers, args)
+	case "evaluate-models":
+		return evaluateModels(ctx, repo, cfg.EngineURL)
 	case "import-csv":
 		return importCSV(ctx, repo, cfg, args)
 	default:
-		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, backfill-results, or import-csv", command)
+		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, backfill-results, evaluate-models, or import-csv", command)
 	}
 }
 
@@ -121,7 +125,10 @@ func serve(ctx context.Context, repo *repository.Repository, cfg config.Config, 
 	if err != nil {
 		return err
 	}
-	api, err := httpapi.New(repo, cfg.Timezone, len(providers), frontend, logger)
+	api, err := httpapi.New(
+		repo, cfg.Timezone, len(providers), frontend, logger,
+		predictionengine.New(cfg.EngineURL),
+	)
 	if err != nil {
 		return err
 	}
@@ -392,6 +399,46 @@ func seasonAccessFailure(err error) (string, bool) {
 		}
 	}
 	return "unavailable", false
+}
+
+func evaluateModels(ctx context.Context, repo *repository.Repository, engineURL string) error {
+	matches, err := repo.FinishedMatches(ctx)
+	if err != nil {
+		return err
+	}
+	if len(matches) == 0 {
+		return fmt.Errorf("no finished matches are available for evaluation")
+	}
+	result, err := predictionengine.New(engineURL).Evaluate(ctx, map[string]any{
+		"matches": matches, "holdout_fraction": 0.2,
+	})
+	if err != nil {
+		return err
+	}
+	cutoff := matches[0].KickoffAt
+	for _, match := range matches[1:] {
+		if match.KickoffAt.After(cutoff) {
+			cutoff = match.KickoffAt
+		}
+	}
+	modelVersionID, err := repo.RegisterModelVersion(ctx, repository.ModelVersionSpec{
+		Name: result.Model.Name, Version: result.Model.Version, Algorithm: result.Model.Algorithm,
+		Parameters: result.Model.Parameters, TrainingDataCutoff: cutoff,
+		DatasetFingerprint: result.Model.DatasetFingerprint,
+	})
+	if err != nil {
+		return err
+	}
+	if err := repo.SaveEvaluation(ctx, modelVersionID, result.HoldoutStrategy,
+		result.EvaluatedMatches, result.Metrics, result.Raw); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(encoded))
+	return nil
 }
 
 func importCSV(ctx context.Context, repo *repository.Repository, cfg config.Config, args []string) error {

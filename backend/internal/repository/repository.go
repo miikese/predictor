@@ -520,6 +520,209 @@ type MatchView struct {
 	AwayScore        *int      `json:"away_score"`
 }
 
+type EngineMatch struct {
+	MatchID    int64     `json:"match_id"`
+	LeagueID   int64     `json:"league_id"`
+	KickoffAt  time.Time `json:"kickoff_at"`
+	HomeTeamID int64     `json:"home_team_id"`
+	AwayTeamID int64     `json:"away_team_id"`
+	HomeTeam   string    `json:"home_team"`
+	AwayTeam   string    `json:"away_team"`
+	HomeScore  *int      `json:"home_score,omitempty"`
+	AwayScore  *int      `json:"away_score,omitempty"`
+}
+
+type PredictionRequest struct {
+	Target      EngineMatch   `json:"target"`
+	InputCutoff time.Time     `json:"input_cutoff"`
+	History     []EngineMatch `json:"history"`
+}
+
+func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now time.Time) (PredictionRequest, error) {
+	var target EngineMatch
+	err := r.pool.QueryRow(ctx, `
+		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id, h.name, a.name
+		FROM matches m
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		WHERE m.id=$1`, matchID).Scan(&target.MatchID, &target.LeagueID, &target.KickoffAt,
+		&target.HomeTeamID, &target.AwayTeamID, &target.HomeTeam, &target.AwayTeam)
+	if err != nil {
+		return PredictionRequest{}, err
+	}
+	cutoff := now.UTC()
+	if target.KickoffAt.Before(cutoff) {
+		cutoff = target.KickoffAt
+	}
+	rows, err := r.pool.Query(ctx, `
+		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id,
+			h.name, a.name, m.home_score, m.away_score
+		FROM matches m
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		WHERE m.league_id=$1 AND m.status='finished'
+		  AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL
+		  AND m.kickoff_at < $2
+		ORDER BY m.kickoff_at, m.id`, target.LeagueID, cutoff)
+	if err != nil {
+		return PredictionRequest{}, err
+	}
+	defer rows.Close()
+	history := make([]EngineMatch, 0)
+	for rows.Next() {
+		var match EngineMatch
+		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.KickoffAt,
+			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
+			&match.HomeScore, &match.AwayScore); err != nil {
+			return PredictionRequest{}, err
+		}
+		history = append(history, match)
+	}
+	if err := rows.Err(); err != nil {
+		return PredictionRequest{}, err
+	}
+	return PredictionRequest{Target: target, InputCutoff: cutoff, History: history}, nil
+}
+
+func (r *Repository) FinishedMatches(ctx context.Context) ([]EngineMatch, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id,
+			h.name, a.name, m.home_score, m.away_score
+		FROM matches m
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		WHERE m.status='finished' AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL
+		ORDER BY m.league_id, m.kickoff_at, m.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	matches := make([]EngineMatch, 0)
+	for rows.Next() {
+		var match EngineMatch
+		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.KickoffAt,
+			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
+			&match.HomeScore, &match.AwayScore); err != nil {
+			return nil, err
+		}
+		matches = append(matches, match)
+	}
+	return matches, rows.Err()
+}
+
+type ModelVersionSpec struct {
+	Name               string
+	Version            string
+	Algorithm          string
+	Parameters         map[string]any
+	TrainingDataCutoff time.Time
+	DatasetFingerprint string
+}
+
+func (r *Repository) RegisterModelVersion(ctx context.Context, spec ModelVersionSpec) (int64, error) {
+	parameters, err := json.Marshal(spec.Parameters)
+	if err != nil {
+		return 0, err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE model_versions SET active=FALSE WHERE active AND NOT (name=$1 AND version=$2)`, spec.Name, spec.Version); err != nil {
+		return 0, err
+	}
+	var id int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO model_versions
+			(name, version, algorithm, parameters, training_data_cutoff, dataset_fingerprint, active)
+		VALUES ($1,$2,$3,$4,$5,$6,TRUE)
+		ON CONFLICT (name, version) DO UPDATE SET active=TRUE
+		RETURNING id`, spec.Name, spec.Version, spec.Algorithm, parameters,
+		spec.TrainingDataCutoff, spec.DatasetFingerprint).Scan(&id)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+type EloRatingRecord struct {
+	LeagueID     int64
+	TeamID       int64
+	MatchID      int64
+	RatingBefore float64
+	RatingAfter  float64
+	AsOf         time.Time
+}
+
+func (r *Repository) SavePrediction(
+	ctx context.Context,
+	matchID int64,
+	modelVersionID int64,
+	generatedAt time.Time,
+	inputCutoff time.Time,
+	confidence string,
+	dataQuality string,
+	output json.RawMessage,
+	eloHistory []EloRatingRecord,
+) (int64, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, rating := range eloHistory {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO elo_rating_history
+				(model_version_id, league_id, team_id, match_id, rating_before, rating_after, as_of)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (model_version_id, team_id, match_id) DO NOTHING`,
+			modelVersionID, rating.LeagueID, rating.TeamID, rating.MatchID,
+			rating.RatingBefore, rating.RatingAfter, rating.AsOf)
+		if err != nil {
+			return 0, err
+		}
+	}
+	var predictionID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO predictions
+			(match_id, model_version_id, generated_at, input_data_cutoff,
+			 confidence_tier, data_quality_status, output)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		RETURNING id`, matchID, modelVersionID, generatedAt, inputCutoff,
+		confidence, dataQuality, output).Scan(&predictionID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return predictionID, nil
+}
+
+func (r *Repository) SaveEvaluation(
+	ctx context.Context,
+	modelVersionID int64,
+	holdoutStrategy string,
+	evaluatedMatches int,
+	metrics map[string]map[string]float64,
+	details json.RawMessage,
+) error {
+	metricsJSON, err := json.Marshal(metrics)
+	if err != nil {
+		return err
+	}
+	_, err = r.pool.Exec(ctx, `
+		INSERT INTO model_evaluations
+			(model_version_id, holdout_strategy, evaluated_matches, metrics, details)
+		VALUES ($1,$2,$3,$4,$5)`, modelVersionID, holdoutStrategy, evaluatedMatches,
+		metricsJSON, details)
+	return err
+}
+
 func (r *Repository) MatchesBetween(ctx context.Context, start, end time.Time) ([]MatchView, error) {
 	rows, err := r.pool.Query(ctx, `
         SELECT m.id, l.name, l.country_name, m.kickoff_at, m.kickoff_precision, m.status,
