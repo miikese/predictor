@@ -9,3 +9,4 @@ coverage.out
 dist/
 tmp/
 .docker/
+data/

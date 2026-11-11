@@ -7,6 +7,7 @@ Phase 1 domain tables:
 - `teams`: canonical teams and provider references.
 - `matches`: fixtures/results with UTC timestamps, nullable scores and kickoff precision.
 - `provider_sync_logs`: auditable ingestion attempts and counts.
+- `league_season_coverage`: provider-specific accessible, refused, and unavailable historical seasons with observed match counts.
 - `model_versions`: reserved version registry for approved prediction phases.
 - `predictions`: immutable prediction records; intentionally empty in Phase 1.
 

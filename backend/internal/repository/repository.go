@@ -340,6 +340,22 @@ func (r *Repository) SaveFixtures(ctx context.Context, providerCode string, fixt
 		if err != nil {
 			return result, err
 		}
+		providerRefs, _ := json.Marshal(map[string]string{providerCode: fixture.ExternalID})
+		sum := sha256.Sum256(fixture.Raw)
+		checksum := ""
+		if len(fixture.Raw) > 0 {
+			checksum = hex.EncodeToString(sum[:])
+		}
+		precision := valueOr(fixture.KickoffPrecision, "time")
+		matched, err := mergeMatchingFixture(ctx, tx, leagueID, fixture, providerRefs, checksum, precision)
+		if err != nil {
+			return result, err
+		}
+		if matched {
+			result.Saved++
+			result.Updated++
+			continue
+		}
 		homeID, err := r.upsertTeam(ctx, tx, providerID, providerCode, fixture.Home)
 		if err != nil {
 			return result, err
@@ -348,13 +364,6 @@ func (r *Repository) SaveFixtures(ctx context.Context, providerCode string, fixt
 		if err != nil {
 			return result, err
 		}
-		providerRefs, _ := json.Marshal(map[string]string{providerCode: fixture.ExternalID})
-		sum := sha256.Sum256(fixture.Raw)
-		checksum := ""
-		if len(fixture.Raw) > 0 {
-			checksum = hex.EncodeToString(sum[:])
-		}
-		precision := valueOr(fixture.KickoffPrecision, "time")
 		var created bool
 		err = tx.QueryRow(ctx, `
             INSERT INTO matches
@@ -384,6 +393,105 @@ func (r *Repository) SaveFixtures(ctx context.Context, providerCode string, fixt
 		return result, err
 	}
 	return result, nil
+}
+
+type matchIdentityCandidate struct {
+	id            int64
+	kickoff       time.Time
+	kickoffFormat string
+	homeName      string
+	homeShortName string
+	awayName      string
+	awayShortName string
+}
+
+func mergeMatchingFixture(
+	ctx context.Context,
+	tx pgx.Tx,
+	leagueID int64,
+	fixture domain.Fixture,
+	providerRefs []byte,
+	checksum string,
+	precision string,
+) (bool, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT m.id, m.kickoff_at, m.kickoff_precision,
+			h.name, COALESCE(h.short_name, ''), a.name, COALESCE(a.short_name, '')
+		FROM matches m
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		WHERE m.league_id=$1 AND m.season=$2
+		  AND m.kickoff_at >= $3 AND m.kickoff_at <= $4`,
+		leagueID, fixture.Season, fixture.KickoffAt.Add(-24*time.Hour), fixture.KickoffAt.Add(24*time.Hour))
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	matchIDs := make([]int64, 0, 1)
+	for rows.Next() {
+		var candidate matchIdentityCandidate
+		if err := rows.Scan(&candidate.id, &candidate.kickoff, &candidate.kickoffFormat,
+			&candidate.homeName, &candidate.homeShortName, &candidate.awayName, &candidate.awayShortName); err != nil {
+			return false, err
+		}
+		if fixtureMatchesCandidate(fixture, candidate) {
+			matchIDs = append(matchIDs, candidate.id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if len(matchIDs) != 1 {
+		return false, nil
+	}
+	matchID := matchIDs[0]
+	_, err = tx.Exec(ctx, `
+		UPDATE matches SET
+			round=COALESCE($2, round),
+			kickoff_at=CASE WHEN kickoff_precision='date' AND $4='time' THEN $3 ELSE kickoff_at END,
+			kickoff_precision=CASE WHEN kickoff_precision='date' AND $4='time' THEN 'time' ELSE kickoff_precision END,
+			status=CASE WHEN status='finished' AND $5 <> 'finished' THEN status ELSE $5 END,
+			home_score=COALESCE($6, home_score),
+			away_score=COALESCE($7, away_score),
+			provider_refs=provider_refs || $8,
+			raw_checksum=COALESCE($9, raw_checksum),
+			updated_at=NOW()
+		WHERE id=$1`, matchID, nullIfEmpty(fixture.Round), fixture.KickoffAt, precision,
+		fixture.Status, fixture.HomeScore, fixture.AwayScore, providerRefs, nullIfEmpty(checksum))
+	return err == nil, err
+}
+
+func fixtureMatchesCandidate(fixture domain.Fixture, candidate matchIdentityCandidate) bool {
+	return teamNamesMatch(fixture.Home.Name, candidate.homeName, candidate.homeShortName) &&
+		teamNamesMatch(fixture.Away.Name, candidate.awayName, candidate.awayShortName)
+}
+
+func teamNamesMatch(incoming, existing, existingShort string) bool {
+	incomingIdentity := footballNameIdentity(incoming)
+	if incomingIdentity == "" {
+		return false
+	}
+	for _, candidate := range []string{footballNameIdentity(existing), footballNameIdentity(existingShort)} {
+		if incomingIdentity == candidate || strings.HasPrefix(candidate, incomingIdentity+" ") ||
+			strings.HasPrefix(incomingIdentity, candidate+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func footballNameIdentity(value string) string {
+	parts := strings.Fields(normalizeName(value))
+	ignored := map[string]bool{
+		"ac": true, "afc": true, "cf": true, "fc": true, "sc": true,
+	}
+	kept := parts[:0]
+	for _, part := range parts {
+		if !ignored[part] {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 func validateFixture(fixture domain.Fixture) error {
@@ -440,18 +548,32 @@ func (r *Repository) MatchesBetween(ctx context.Context, start, end time.Time) (
 }
 
 type CoverageView struct {
-	League        string          `json:"league"`
-	Country       string          `json:"country"`
-	CurrentSeason *string         `json:"current_season,omitempty"`
-	Coverage      json.RawMessage `json:"coverage"`
-	MatchCount    int64           `json:"match_count"`
-	FirstMatch    *time.Time      `json:"first_match,omitempty"`
-	LastMatch     *time.Time      `json:"last_match,omitempty"`
+	League         string          `json:"league"`
+	Country        string          `json:"country"`
+	CurrentSeason  *string         `json:"current_season,omitempty"`
+	Coverage       json.RawMessage `json:"coverage"`
+	SeasonCoverage json.RawMessage `json:"season_coverage"`
+	MatchCount     int64           `json:"match_count"`
+	FirstMatch     *time.Time      `json:"first_match,omitempty"`
+	LastMatch      *time.Time      `json:"last_match,omitempty"`
 }
 
 func (r *Repository) Coverage(ctx context.Context) ([]CoverageView, error) {
 	rows, err := r.pool.Query(ctx, `
-        SELECT l.name, l.country_name, l.current_season, l.coverage,
+		SELECT l.name, l.country_name, l.current_season, l.coverage,
+			COALESCE((
+				SELECT jsonb_agg(jsonb_build_object(
+					'provider', dp.code,
+					'season', sc.season,
+					'status', sc.access_status,
+					'match_count', sc.match_count,
+					'checked_at', sc.checked_at,
+					'error', sc.error_message
+				) ORDER BY sc.season DESC, dp.code)
+				FROM league_season_coverage sc
+				JOIN data_providers dp ON dp.id=sc.provider_id
+				WHERE sc.league_id=l.id
+			), '[]'::jsonb),
                COUNT(m.id), MIN(m.kickoff_at), MAX(m.kickoff_at)
         FROM leagues l LEFT JOIN matches m ON m.league_id=l.id
         GROUP BY l.id ORDER BY l.country_name, l.name`)
@@ -462,13 +584,38 @@ func (r *Repository) Coverage(ctx context.Context) ([]CoverageView, error) {
 	items := make([]CoverageView, 0)
 	for rows.Next() {
 		var item CoverageView
-		if err := rows.Scan(&item.League, &item.Country, &item.CurrentSeason, &item.Coverage,
+		if err := rows.Scan(&item.League, &item.Country, &item.CurrentSeason, &item.Coverage, &item.SeasonCoverage,
 			&item.MatchCount, &item.FirstMatch, &item.LastMatch); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (r *Repository) RecordSeasonCoverage(
+	ctx context.Context,
+	providerCode string,
+	leagueExternalID string,
+	season string,
+	status string,
+	matchCount int,
+	message string,
+) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO league_season_coverage
+			(league_id, provider_id, season, access_status, match_count, error_message, checked_at)
+		SELECT l.id, dp.id, $3, $4, $5, $6, NOW()
+		FROM leagues l
+		CROSS JOIN data_providers dp
+		WHERE dp.code=$1 AND l.provider_refs ->> $1=$2
+		ON CONFLICT (league_id, provider_id, season) DO UPDATE SET
+			access_status=EXCLUDED.access_status,
+			match_count=EXCLUDED.match_count,
+			error_message=EXCLUDED.error_message,
+			checked_at=EXCLUDED.checked_at`,
+		providerCode, leagueExternalID, season, status, matchCount, nullIfEmpty(message))
+	return err
 }
 
 type ProviderStatus struct {

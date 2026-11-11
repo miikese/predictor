@@ -15,6 +15,15 @@ import (
 
 var ErrQuotaExhausted = errors.New("provider request budget exhausted")
 
+type StatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("provider returned HTTP %d: %s", e.StatusCode, e.Body)
+}
+
 type Budget interface {
 	Reserve(context.Context) error
 	UpdateRemaining(context.Context, int) error
@@ -139,7 +148,7 @@ func (c *Client) Get(ctx context.Context, endpoint string, ttl time.Duration) ([
 			continue
 		}
 
-		lastErr = fmt.Errorf("provider returned HTTP %d: %s", status, truncate(body, 300))
+		lastErr = &StatusError{StatusCode: status, Body: truncate(body, 300)}
 		if status == http.StatusTooManyRequests {
 			rateLimitResponses++
 			if rateLimitResponses >= c.maxAttempts {

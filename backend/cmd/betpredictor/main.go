@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"betpredictor/backend/internal/providers/apifootball"
 	"betpredictor/backend/internal/providers/csvimport"
 	"betpredictor/backend/internal/providers/footballdata"
+	"betpredictor/backend/internal/providers/httpclient"
 	"betpredictor/backend/internal/repository"
 	"betpredictor/backend/internal/service"
 )
@@ -68,10 +70,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return providerProbe(ctx, providers)
 	case "provider-window-report":
 		return providerWindowReport(ctx, repo, providers, args)
+	case "backfill-results":
+		return backfillResults(ctx, repo, providers, args)
 	case "import-csv":
 		return importCSV(ctx, repo, cfg, args)
 	default:
-		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, or import-csv", command)
+		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, backfill-results, or import-csv", command)
 	}
 }
 
@@ -313,6 +317,81 @@ func printWindowCounts(label string, start, end time.Time, leagueNames []string,
 		dateText := date.Format(time.DateOnly)
 		fmt.Printf("    %s: %d\n", dateText, dateCounts[dateText])
 	}
+}
+
+func backfillResults(ctx context.Context, repo *repository.Repository, providers []domain.Provider, args []string) error {
+	flags := flag.NewFlagSet("backfill-results", flag.ContinueOnError)
+	previousSeasons := flags.Int("previous-seasons", 5, "maximum previous seasons to request after the current season")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *previousSeasons < 0 || *previousSeasons > 10 {
+		return fmt.Errorf("previous-seasons must be between 0 and 10")
+	}
+
+	for _, provider := range providers {
+		if provider.Code() != "football-data" {
+			continue
+		}
+		leagues, err := provider.GetLeagues(ctx)
+		if err != nil {
+			return fmt.Errorf("list %s competitions: %w", provider.Code(), err)
+		}
+		if _, err := repo.SaveLeagues(ctx, provider.Code(), leagues); err != nil {
+			return err
+		}
+		for _, league := range leagues {
+			currentYear, err := strconv.Atoi(league.CurrentSeason)
+			if err != nil {
+				if recordErr := repo.RecordSeasonCoverage(ctx, provider.Code(), league.ExternalID,
+					league.CurrentSeason, "unavailable", 0, "current season is not a numeric year"); recordErr != nil {
+					return recordErr
+				}
+				continue
+			}
+			for offset := 0; offset <= *previousSeasons; offset++ {
+				season := strconv.Itoa(currentYear - offset)
+				results, fetchErr := provider.GetResults(ctx, league.ExternalID, season)
+				if fetchErr != nil {
+					status, stop := seasonAccessFailure(fetchErr)
+					if err := repo.RecordSeasonCoverage(ctx, provider.Code(), league.ExternalID,
+						season, status, 0, fetchErr.Error()); err != nil {
+						return err
+					}
+					fmt.Printf("%s %s: %s (%s)\n", league.Name, season, status, fetchErr)
+					if stop {
+						break
+					}
+					continue
+				}
+				saved, err := repo.SaveFixtures(ctx, provider.Code(), results)
+				if err != nil {
+					return fmt.Errorf("save %s %s: %w", league.Name, season, err)
+				}
+				if err := repo.RecordSeasonCoverage(ctx, provider.Code(), league.ExternalID,
+					season, "accessible", len(results), ""); err != nil {
+					return err
+				}
+				fmt.Printf("%s %s: accessible received=%d created=%d updated=%d skipped=%d\n",
+					league.Name, season, len(results), saved.Created, saved.Updated, saved.Skipped)
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("football-data provider is not configured")
+}
+
+func seasonAccessFailure(err error) (string, bool) {
+	var statusErr *httpclient.StatusError
+	if errors.As(err, &statusErr) {
+		switch statusErr.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return "refused", true
+		case http.StatusNotFound:
+			return "unavailable", false
+		}
+	}
+	return "unavailable", false
 }
 
 func importCSV(ctx context.Context, repo *repository.Repository, cfg config.Config, args []string) error {
