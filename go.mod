@@ -2,10 +2,7 @@ module betpredictor
 
 go 1.22
 
-require (
-	github.com/jackc/pgx/v5 v5.7.1
-	golang.org/x/time v0.8.0
-)
+require github.com/jackc/pgx/v5 v5.7.1
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
