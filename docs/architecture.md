@@ -1,4 +1,4 @@
-# Phase 1 architecture
+# Phases 1–2 architecture
 
 ```mermaid
 flowchart LR
@@ -10,14 +10,15 @@ flowchart LR
     S[Quota-aware scheduler] --> P
     DB --> API[Go REST API]
     API --> UI[Static dashboard]
-    PY[FastAPI engine health service]
+    API -->|pre-kickoff history| PY[FastAPI prediction engine]
+    PY -->|probabilities + Elo history| API
 ```
 
-The Go binary provides `serve`, `migrate`, `sync`, `provider-probe`, and `import-csv` commands. Both live adapters implement the same four-method provider interface. Remote responses pass through timeouts, rate limits, bounded retries, caching, quota reservation, validation, and normalization before storage.
+The Go binary provides serving/migration, sync/probe/window reporting, historical backfill, CSV import, and model-evaluation commands. Both live adapters implement the same core provider interface. Remote responses pass through timeouts, adaptive rate limits, bounded retries, caching, quota reservation, validation, and normalization before storage.
 
 The scheduler takes a PostgreSQL advisory lock, allowing only one active synchronization process. Provider errors update health state and sync logs but do not remove stored data or stop the web service.
 
-The Python service intentionally contains health/readiness endpoints only. Statistical models are Phase 2 work.
+The Python service contains the Poisson, Dixon–Coles, Elo, fallback, and rolling-evaluation logic. Go retains ownership of PostgreSQL reads/writes: it selects history before the cutoff, calls Python, and stores immutable predictions and rating history.
 
 ## Keyless mode
 

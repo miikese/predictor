@@ -1,8 +1,6 @@
 # BetPredictor
 
-BetPredictor is a football intelligence platform. Phase 1 provides league-agnostic fixture ingestion, normalized PostgreSQL storage, CSV historical-data imports, provider health and quota monitoring, and a mobile-first match dashboard.
-
-No prediction models are implemented yet. Forecasting begins in Phase 2 after approval.
+BetPredictor is a football intelligence platform. Phases 1 and 2 provide league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, a mobile-first match dashboard, and calibrated Poisson, Dixon–Coles, and Elo forecasts.
 
 ## Start locally
 
@@ -60,14 +58,24 @@ Date-only records are stored with `kickoff_precision=date` and shown as “Time 
 docker compose run --rm backend sync
 docker compose run --rm backend provider-probe
 docker compose run --rm backend import-csv --help
+docker compose run --rm backend backfill-results --previous-seasons 5
+docker compose run --rm backend evaluate-models
 go test ./...
 pytest
 golangci-lint run
 ruff check .
 ```
 
-See [architecture](docs/architecture.md), [database](docs/database.md), [API](docs/api.md), and [deployment](docs/deployment.md) documentation.
+Create and immutably store a prediction for a known match:
+
+```sh
+curl -X POST localhost:8080/predict \
+  -H 'Content-Type: application/json' \
+  --data '{"match_id": 123}'
+```
+
+See [architecture](docs/architecture.md), [database](docs/database.md), [API](docs/api.md), [models](docs/models.md), and [deployment](docs/deployment.md) documentation.
 
 ## Disclaimer
 
-Forecasts added in later phases will be estimates, not guaranteed outcomes. If you gamble, do so responsibly and only where legal. Never risk money you cannot afford to lose.
+Forecasts are estimates, not guaranteed outcomes. If you gamble, do so responsibly and only where legal. Never risk money you cannot afford to lose.

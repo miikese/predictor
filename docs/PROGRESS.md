@@ -1,5 +1,12 @@
 # BetPredictor progress
 
+## Current summary
+
+- Done: real fixture ingestion was proven and corrected; 12,472 lawful provider results were backfilled with season-access auditing; cross-source duplicate reconciliation was fixed; Phase 2 Poisson, Dixon–Coles, Elo, fallbacks, immutable storage, `/predict`, Elo history, and rolling evaluation are implemented; model/API/README documentation is current.
+- Failed/unfinished: football-data.co.uk CSVs were not downloaded because the official free-data notice prohibits automated/AI training use. `BETPREDICTOR_PROMPT.md` was not present, and AGENTS.md did not contain the referenced enumerated statistical rules; the task's complete Phase 2 specification and explicit probability/leakage invariants were used instead. No Phase 3 work was started.
+- Evaluation on 2,500 held-out real matches (log loss / Brier): baseline 1.06746 / 0.64559; Poisson 1.02357 / 0.61349; Dixon–Coles 0.99605 / 0.59444; Elo 1.00297 / 0.59867.
+- Decision needed next: decide whether to obtain a licence-compatible additional CSV dataset, whether the current fallback thresholds/model blend should be tuned further, and—only in a separate approved run—whether to authorize Phase 3.
+
 ## Task A — Real-data pipeline and empty-fixture diagnosis
 
 - Added a rate-limited `provider-window-report` command that queries football-data.org in inclusive ten-date chunks through the existing adapter. It can persist the past window without bypassing validation or transactions.
@@ -28,3 +35,9 @@
 - Added tests for matrix normalization/non-negativity, 1X2 normalization, complementary binary markets, monotonic goal thresholds, positive expected goals, low-score correction scope, Elo chronology/finite ratings, sorted scorelines, thin/insufficient fallback, endpoint disclaimer/model version, and strict future-data rejection.
 - Issues/decisions: `BETPREDICTOR_PROMPT.md` is absent and AGENTS.md contains no enumerated statistical validation rules, so implementation followed the complete Phase 2 requirements in the task and tested the mandatory probability/calibration/leakage invariants above. The first lint pass found only `datetime.UTC` style violations; they were corrected before the successful workflow. History is passed in each internal engine request rather than giving Python database credentials, keeping data selection and persistence in Go.
 - Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (9 passed), `ruff check .`, and `curl localhost:8080/health` all passed after the final model-version traceability fix.
+
+## Task D — Documentation
+
+- Added `docs/models.md` with plain-language maths, data-cutoff architecture, model/fallback behavior, exact holdout metrics, and limitations. Updated README, API, database, and architecture documentation for Phase 2, `/predict`, historical backfill/evaluation commands, season coverage, immutable predictions, and Elo history.
+- Added the requested current summary at the top of this file, including completed work, the licence/specification issues, evaluation numbers, and decisions for the next approved run.
+- Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (9 passed), `ruff check .`, and `curl localhost:8080/health` all passed.
