@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -65,10 +66,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return service.NewSyncer(repo, providers, cfg.FixtureDaysAhead, logger).SyncAll(ctx)
 	case "provider-probe":
 		return providerProbe(ctx, providers)
+	case "provider-window-report":
+		return providerWindowReport(ctx, repo, providers, args)
 	case "import-csv":
 		return importCSV(ctx, repo, cfg, args)
 	default:
-		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, or import-csv", command)
+		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, or import-csv", command)
 	}
 }
 
@@ -178,6 +181,138 @@ func providerProbe(ctx context.Context, providers []domain.Provider) error {
 		}
 	}
 	return nil
+}
+
+type fixtureRangeProvider interface {
+	GetFixturesRange(context.Context, time.Time, time.Time) ([]domain.Fixture, error)
+}
+
+func providerWindowReport(ctx context.Context, repo *repository.Repository, providers []domain.Provider, args []string) error {
+	flags := flag.NewFlagSet("provider-window-report", flag.ContinueOnError)
+	pastDays := flags.Int("past-days", 21, "number of completed UTC dates before the reference date")
+	futureDays := flags.Int("future-days", 21, "number of UTC dates starting at the reference date")
+	referenceText := flags.String("reference-date", time.Now().UTC().Format(time.DateOnly), "UTC reference date in YYYY-MM-DD format")
+	storePast := flags.Bool("store-past", false, "store matches returned for the past window")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *pastDays < 1 || *pastDays > 90 || *futureDays < 1 || *futureDays > 90 {
+		return fmt.Errorf("past-days and future-days must be between 1 and 90")
+	}
+	reference, err := time.ParseInLocation(time.DateOnly, *referenceText, time.UTC)
+	if err != nil {
+		return fmt.Errorf("reference-date must use YYYY-MM-DD: %w", err)
+	}
+
+	var provider domain.Provider
+	var ranged fixtureRangeProvider
+	for _, candidate := range providers {
+		if candidate.Code() != "football-data" {
+			continue
+		}
+		implementation, ok := candidate.(fixtureRangeProvider)
+		if !ok {
+			return fmt.Errorf("football-data adapter does not support fixture ranges")
+		}
+		provider = candidate
+		ranged = implementation
+		break
+	}
+	if provider == nil {
+		return fmt.Errorf("football-data provider is not configured")
+	}
+
+	leagues, err := provider.GetLeagues(ctx)
+	if err != nil {
+		return fmt.Errorf("list football-data competitions: %w", err)
+	}
+	names := make([]string, 0, len(leagues))
+	for _, league := range leagues {
+		names = append(names, league.Name)
+	}
+	sort.Strings(names)
+
+	pastStart := reference.AddDate(0, 0, -*pastDays)
+	pastEnd := reference.AddDate(0, 0, -1)
+	futureStart := reference
+	futureEnd := reference.AddDate(0, 0, *futureDays-1)
+
+	pastCounts, pastDates, stored, err := collectFixtureWindow(ctx, repo, provider.Code(), ranged, pastStart, pastEnd, *storePast)
+	if err != nil {
+		return fmt.Errorf("past fixture window: %w", err)
+	}
+	futureCounts, futureDates, _, err := collectFixtureWindow(ctx, repo, provider.Code(), ranged, futureStart, futureEnd, false)
+	if err != nil {
+		return fmt.Errorf("future fixture window: %w", err)
+	}
+
+	printWindowCounts("Previous window", pastStart, pastEnd, names, pastCounts, pastDates)
+	printWindowCounts("Next window", futureStart, futureEnd, names, futureCounts, futureDates)
+	if *storePast {
+		fmt.Printf("Past matches stored: received=%d saved=%d created=%d updated=%d skipped=%d\n",
+			stored.Received, stored.Saved, stored.Created, stored.Updated, stored.Skipped)
+	}
+	quota := provider.Quota()
+	if quota.Remaining != nil {
+		fmt.Printf("Remaining quota: %d\n", *quota.Remaining)
+	}
+	return nil
+}
+
+func collectFixtureWindow(
+	ctx context.Context,
+	repo *repository.Repository,
+	providerCode string,
+	provider fixtureRangeProvider,
+	start time.Time,
+	end time.Time,
+	store bool,
+) (map[string]int, map[string]int, repository.SaveResult, error) {
+	counts := make(map[string]int)
+	dateCounts := make(map[string]int)
+	combined := repository.SaveResult{}
+	for chunkStart := start; !chunkStart.After(end); chunkStart = chunkStart.AddDate(0, 0, 10) {
+		chunkEnd := chunkStart.AddDate(0, 0, 9)
+		if chunkEnd.After(end) {
+			chunkEnd = end
+		}
+		fixtures, err := provider.GetFixturesRange(ctx, chunkStart, chunkEnd)
+		if err != nil {
+			return nil, nil, combined, err
+		}
+		for _, fixture := range fixtures {
+			counts[fixture.League.Name]++
+			dateCounts[fixture.KickoffAt.UTC().Format(time.DateOnly)]++
+		}
+		if store && len(fixtures) > 0 {
+			result, err := repo.SaveFixtures(ctx, providerCode, fixtures)
+			if err != nil {
+				return nil, nil, combined, err
+			}
+			combined.Received += result.Received
+			combined.Saved += result.Saved
+			combined.Created += result.Created
+			combined.Updated += result.Updated
+			combined.Skipped += result.Skipped
+		}
+	}
+	return counts, dateCounts, combined, nil
+}
+
+func printWindowCounts(label string, start, end time.Time, leagueNames []string, counts, dateCounts map[string]int) {
+	total := 0
+	fmt.Printf("%s (%s to %s):\n", label, start.Format(time.DateOnly), end.Format(time.DateOnly))
+	for _, name := range leagueNames {
+		count := counts[name]
+		total += count
+		fmt.Printf("  %s: %d\n", name, count)
+	}
+	fmt.Printf("  Total: %d\n", total)
+	fmt.Println("  Matches by UTC date:")
+	for date := start; !date.After(end); date = date.AddDate(0, 0, 1) {
+		dateText := date.Format(time.DateOnly)
+		fmt.Printf("    %s: %d\n", dateText, dateCounts[dateText])
+	}
 }
 
 func importCSV(ctx context.Context, repo *repository.Repository, cfg config.Config, args []string) error {

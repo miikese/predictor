@@ -136,9 +136,26 @@ type fdTeam struct {
 }
 
 func (p *Provider) GetFixtures(ctx context.Context, date time.Time) ([]domain.Fixture, error) {
-	day := date.Format(time.DateOnly)
-	endpoint := p.baseURL + "/matches?dateFrom=" + day + "&dateTo=" + day
+	return p.GetFixturesRange(ctx, date, date)
+}
+
+func (p *Provider) GetFixturesRange(ctx context.Context, from, to time.Time) ([]domain.Fixture, error) {
+	fromDate := dateOnlyUTC(from)
+	toDate := dateOnlyUTC(to)
+	if toDate.Before(fromDate) {
+		return nil, fmt.Errorf("fixture range end must not precede start")
+	}
+	if toDate.Sub(fromDate) > 9*24*time.Hour {
+		return nil, fmt.Errorf("fixture range must not exceed 10 calendar days")
+	}
+	providerEnd := toDate.AddDate(0, 0, 1)
+	endpoint := p.baseURL + "/matches?dateFrom=" + fromDate.Format(time.DateOnly) + "&dateTo=" + providerEnd.Format(time.DateOnly)
 	return p.getMatches(ctx, endpoint, 30*time.Minute)
+}
+
+func dateOnlyUTC(value time.Time) time.Time {
+	value = value.UTC()
+	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func (p *Provider) GetResults(ctx context.Context, leagueID, season string) ([]domain.Result, error) {

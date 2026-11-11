@@ -230,6 +230,23 @@ func (r *Repository) upsertLeague(ctx context.Context, db dbTX, providerID int64
 	}
 	providerRefs, _ := json.Marshal(map[string]string{providerCode: league.ExternalID})
 	coverage, _ := json.Marshal(map[string]map[string]bool{providerCode: league.Coverage})
+	var existingID int64
+	err := db.QueryRow(ctx, `
+        UPDATE leagues SET
+			name=$3,
+			current_season=COALESCE($4, current_season),
+			provider_refs=provider_refs || $5,
+			coverage=coverage || $6,
+            updated_at=NOW()
+        WHERE source_provider_id=$1 AND source_external_id=$2
+		RETURNING id`, providerID, league.ExternalID, league.Name,
+		nullIfEmpty(league.CurrentSeason), providerRefs, coverage).Scan(&existingID)
+	if err == nil {
+		return existingID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
 	competitionType := league.Type
 	if competitionType == "" {
 		competitionType = "other"
@@ -237,7 +254,7 @@ func (r *Repository) upsertLeague(ctx context.Context, db dbTX, providerID int64
 	gender := valueOr(league.Gender, "unknown")
 	ageGroup := valueOr(league.AgeGroup, "senior")
 	var id int64
-	err := db.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
         INSERT INTO leagues
             (source_provider_id, source_external_id, name, normalized_name, country_code, country_name,
              competition_type, gender, age_group, current_season, provider_refs, coverage)
@@ -259,10 +276,27 @@ func (r *Repository) upsertTeam(ctx context.Context, db dbTX, providerID int64, 
 		return 0, fmt.Errorf("team external ID and name are required")
 	}
 	providerRefs, _ := json.Marshal(map[string]string{providerCode: team.ExternalID})
+	var existingID int64
+	err := db.QueryRow(ctx, `
+        UPDATE teams SET
+			name=$3,
+			short_name=COALESCE($4, short_name),
+			crest_url=COALESCE($5, crest_url),
+			provider_refs=provider_refs || $6,
+            updated_at=NOW()
+        WHERE source_provider_id=$1 AND source_external_id=$2
+		RETURNING id`, providerID, team.ExternalID, team.Name,
+		nullIfEmpty(team.ShortName), nullIfEmpty(team.CrestURL), providerRefs).Scan(&existingID)
+	if err == nil {
+		return existingID, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return 0, err
+	}
 	gender := valueOr(team.Gender, "unknown")
 	ageGroup := valueOr(team.AgeGroup, "senior")
 	var id int64
-	err := db.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
         INSERT INTO teams
             (source_provider_id, source_external_id, name, normalized_name, short_name, country_code,
              country_name, gender, age_group, crest_url, provider_refs)
