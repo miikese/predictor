@@ -1,22 +1,57 @@
 const matchesElement = document.querySelector("#matches");
 const strongestElement = document.querySelector("#strongest");
-const performanceElement = document.querySelector("#performance");
+const performanceElement = document.querySelector("#performance-cards");
 const coverageElement = document.querySelector("#coverage");
 const dateInput = document.querySelector("#match-date");
 const matchCount = document.querySelector("#match-count");
 const providerBanner = document.querySelector("#provider-banner");
 const systemState = document.querySelector("#system-state");
+const searchInput = document.querySelector("#match-search");
+const confidenceFilter = document.querySelector("#confidence-filter");
+const forecastOnly = document.querySelector("#forecast-only");
+const previousDate = document.querySelector("#previous-date");
+const todayDate = document.querySelector("#today-date");
+const nextDate = document.querySelector("#next-date");
+const installButton = document.querySelector("#install-app");
+
+let dailyMatches = [];
+let dailyForecasts = [];
+let dailyMeta = { count: 0 };
+let installPrompt;
 
 const requestedDate = new URLSearchParams(window.location.search).get("date");
 dateInput.value = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate || "")
   ? requestedDate
   : localDate(new Date());
 dateInput.addEventListener("change", () => {
-  const url = new URL(window.location.href);
-  url.searchParams.set("date", dateInput.value);
-  window.history.replaceState({}, "", url);
-  loadDailyDesk();
+  setDeskDate(dateInput.value);
 });
+previousDate.addEventListener("click", () => moveDate(-1));
+todayDate.addEventListener("click", () => setDeskDate(localDate(new Date())));
+nextDate.addEventListener("click", () => moveDate(1));
+searchInput.addEventListener("input", renderDailyMatches);
+confidenceFilter.addEventListener("change", renderDailyMatches);
+forecastOnly.addEventListener("change", renderDailyMatches);
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  installButton.hidden = false;
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = undefined;
+  installButton.hidden = true;
+});
+installButton.addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = undefined;
+  installButton.hidden = true;
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js"));
+}
 
 Promise.all([loadStatus(), loadDailyDesk(), loadPerformance(), loadCoverage()]).catch(() => {
   systemState.textContent = "Data unavailable";
@@ -54,7 +89,10 @@ async function loadDailyDesk() {
       request(`/api/v1/forecasts?date=${date}`),
       request(`/api/v1/forecasts/strongest?date=${date}`),
     ]);
-    renderMatches(matchesResponse.data, forecastsResponse.data, matchesResponse.meta);
+    dailyMatches = matchesResponse.data;
+    dailyForecasts = forecastsResponse.data;
+    dailyMeta = matchesResponse.meta;
+    renderDailyMatches();
     renderStrongest(strongestResponse.data);
   } catch (error) {
     const message = `<div class="empty error">${escapeHTML(error.message)}</div>`;
@@ -63,13 +101,28 @@ async function loadDailyDesk() {
   }
 }
 
-function renderMatches(matches, forecasts, meta) {
-  matchCount.textContent = `${meta.count} match${meta.count === 1 ? "" : "es"}`;
-  if (!matches.length) {
+function renderDailyMatches() {
+  const forecastsByMatch = new Map(dailyForecasts.map((forecast) => [forecast.match_id, forecast]));
+  const query = searchInput.value.trim().toLocaleLowerCase();
+  const confidence = confidenceFilter.value;
+  const matches = dailyMatches.filter((match) => {
+    const forecast = forecastsByMatch.get(match.id);
+    const searchable = `${match.home_team} ${match.away_team} ${match.league} ${match.country}`.toLocaleLowerCase();
+    return (!query || searchable.includes(query))
+      && (confidence === "all" || forecast?.confidence === confidence)
+      && (!forecastOnly.checked || Boolean(forecast));
+  });
+  matchCount.textContent = matches.length === dailyMeta.count
+    ? `${dailyMeta.count} match${dailyMeta.count === 1 ? "" : "es"}`
+    : `${matches.length} of ${dailyMeta.count}`;
+  if (!dailyMatches.length) {
     matchesElement.innerHTML = '<div class="empty">No matches are stored for this date. Configure a provider or import licensed CSV data.</div>';
     return;
   }
-  const forecastsByMatch = new Map(forecasts.map((forecast) => [forecast.match_id, forecast]));
+  if (!matches.length) {
+    matchesElement.innerHTML = '<div class="empty">No matches meet the current filters.</div>';
+    return;
+  }
   const groups = new Map();
   matches.forEach((match) => {
     const key = `${match.country}|${match.league}`;
@@ -164,6 +217,7 @@ function forecastSummary(forecast) {
       <p>${escapeHTML(forecast.analysis.headline)}</p>
       <p class="analyst-note">${escapeHTML(forecast.analysis.goal_outlook)}</p>
       <small>Model ${escapeHTML(forecast.model_version)} · generated before kickoff</small>
+      ${forecastDetails(forecast)}
     </div>`;
 }
 
@@ -180,8 +234,50 @@ function strongestCard(forecast) {
     <div class="forecast-meta">
       <span class="confidence ${escapeHTML(forecast.confidence)}">${escapeHTML(capitalize(forecast.confidence))}</span>
       <span>${escapeHTML(forecast.data_quality)} data</span>
-    </div>`;
+    </div>
+    ${forecastDetails(forecast)}`;
   return card;
+}
+
+function forecastDetails(forecast) {
+  const expectedGoals = forecast.expected_goals || {};
+  const overUnder = forecast.over_under?.["2.5"] || {};
+  const btts = forecast.btts || {};
+  const scorelines = forecast.most_likely_scorelines || [];
+  const notes = forecast.analysis?.notes || [];
+  return `
+    <details class="analysis-detail">
+      <summary>Open full analysis</summary>
+      <div class="analysis-grid">
+        ${analysisMetric("Expected goals", `${decimal(expectedGoals.home)} – ${decimal(expectedGoals.away)}`, "Home – Away")}
+        ${analysisMetric("Over 2.5", percent(overUnder.over), `Under ${percent(overUnder.under)}`)}
+        ${analysisMetric("Both score", percent(btts.yes), `No ${percent(btts.no)}`)}
+        ${analysisMetric("Model strength", forecast.strength_score?.toFixed(1) || "—", "Comparative score")}
+      </div>
+      <div class="evidence-block">
+        <h4>Most likely scorelines</h4>
+        <div class="scoreline-list">
+          ${scorelines.slice(0, 5).map((item) => `
+            <span><strong>${item.home_goals}–${item.away_goals}</strong>${percent(item.probability)}</span>
+          `).join("") || "<span>Unavailable</span>"}
+        </div>
+      </div>
+      <div class="evidence-block">
+        <h4>Evidence notes</h4>
+        <ul>${notes.map((note) => `<li>${escapeHTML(note)}</li>`).join("")}</ul>
+      </div>
+      <dl class="traceability">
+        <div><dt>Prediction</dt><dd>#${forecast.prediction_id}</dd></div>
+        <div><dt>Model</dt><dd>${escapeHTML(forecast.model_version)}</dd></div>
+        <div><dt>Generated</dt><dd>${formatTimestamp(forecast.generated_at)}</dd></div>
+        <div><dt>Input cutoff</dt><dd>${formatTimestamp(forecast.input_cutoff)}</dd></div>
+      </dl>
+      <p class="detail-disclaimer">${escapeHTML(forecast.disclaimer)}</p>
+    </details>`;
+}
+
+function analysisMetric(label, value, note) {
+  return `<div><span>${escapeHTML(label)}</span><strong>${escapeHTML(value)}</strong><small>${escapeHTML(note)}</small></div>`;
 }
 
 function probabilityStrip(probabilities) {
@@ -227,8 +323,28 @@ function performanceCard(item) {
       ${metric("Log loss", item.log_loss.toFixed(3))}
       ${metric("Brier", item.brier_score.toFixed(3))}
     </div>
-    <p>Only the latest stored forecast before kickoff is counted for each match and model version.</p>`;
+    <p>Only the latest stored forecast before kickoff is counted for each match and model version.</p>
+    ${calibrationChart(item.calibration_bins)}`;
   return card;
+}
+
+function calibrationChart(bins) {
+  if (!bins?.length) return "";
+  return `
+    <details class="calibration-detail">
+      <summary>View calibration</summary>
+      <div class="calibration-chart">
+        ${bins.map((bin) => `
+          <div>
+            <span>${escapeHTML(bin.range)} · n=${bin.count}</span>
+            <div aria-label="Forecast ${percent(bin.average_probability)}, observed ${percent(bin.observed_accuracy)}">
+              <i style="--forecast:${Math.round(bin.average_probability * 100)}%"></i>
+              <b style="--observed:${Math.round(bin.observed_accuracy * 100)}%"></b>
+            </div>
+          </div>`).join("")}
+      </div>
+      <p class="chart-key"><span>Forecast probability</span><span>Observed accuracy</span></p>
+    </details>`;
 }
 
 function metric(label, value) {
@@ -258,6 +374,14 @@ function formatPercent(value) {
   return `${Math.round(value * 100)}%`;
 }
 
+function percent(value) {
+  return Number.isFinite(value) ? formatPercent(value) : "—";
+}
+
+function decimal(value) {
+  return Number.isFinite(value) ? value.toFixed(2) : "—";
+}
+
 function capitalize(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
@@ -271,6 +395,27 @@ function element(tag, className) {
 function localDate(date) {
   const offset = date.getTimezoneOffset() * 60000;
   return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+}
+
+function moveDate(days) {
+  const date = new Date(`${dateInput.value}T12:00:00`);
+  date.setDate(date.getDate() + days);
+  setDeskDate(localDate(date));
+}
+
+function setDeskDate(value) {
+  dateInput.value = value;
+  const url = new URL(window.location.href);
+  url.searchParams.set("date", value);
+  window.history.replaceState({}, "", url);
+  loadDailyDesk();
+}
+
+function formatTimestamp(value) {
+  if (!value) return "Unavailable";
+  return new Intl.DateTimeFormat([], {
+    dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(value));
 }
 
 function escapeHTML(value) {

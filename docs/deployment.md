@@ -14,6 +14,11 @@ For production:
 - Back up the PostgreSQL volume.
 - Keep a single scheduler active; the advisory lock also protects accidental replicas.
 - Review provider licensing, logo use and response-retention terms.
+- Serve the public origin over HTTPS so Chrome and other browsers can install the Progressive Web App.
+
+The application sends a same-origin Content Security Policy, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, restricted browser permissions, and `Cache-Control: no-store` for `/api/` responses. Preserve or strengthen these headers at any reverse proxy; do not silently weaken them.
+
+The service worker caches only the frontend shell. It bypasses `/api/`, `/health`, and `/ready`; forecast data therefore requires a live request and retains the server's no-store policy. Increment the cache name in `frontend/service-worker.js` when deploying incompatible shell changes.
 
 ## Start and verify
 

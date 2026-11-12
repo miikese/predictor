@@ -1,6 +1,6 @@
 # BetPredictor
 
-BetPredictor is a football intelligence platform. It provides league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, calibrated Dixon–Coles forecasts, daily strongest-forecast rankings, and live accuracy/calibration reporting. Phase 3 feature candidates did not improve Dixon–Coles, so model version 1.1.0 publishes Dixon–Coles directly while retaining Poisson and Elo components for traceability.
+BetPredictor is an independent football intelligence platform and personal analyst desk. It provides league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, calibrated Dixon–Coles forecasts, daily strongest-forecast rankings, traceable match analysis, and live accuracy/calibration reporting. Phase 3 feature candidates did not improve Dixon–Coles, so model version 1.1.0 publishes Dixon–Coles directly while retaining Poisson and Elo components for traceability.
 
 ## Start locally
 
@@ -11,6 +11,10 @@ curl localhost:8080/health
 ```
 
 Open <http://localhost:8080>. No provider key is required: the application starts in CSV mode and clearly reports that no live provider is configured.
+
+Chrome and other supporting browsers can install the site as an app from the in-page Install button or browser menu. Installation requires HTTPS in production (localhost is accepted for development). The application shell is available offline, but forecast APIs always remain live and are never served from the offline cache.
+
+The analyst desk supports previous/next-day navigation, team and league search, confidence filtering, responsive match cards, expected-goal and goal-market evidence, likely scorelines, immutable prediction traceability, and measured calibration. It never displays bookmaker odds or presents forecasts as guarantees.
 
 ## Live providers
 

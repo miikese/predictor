@@ -3,10 +3,24 @@
 ## Current summary
 
 - Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible. Interrupted Step 2 work was preserved in commit `532a915` on `phase3-wip`.
-- Done: Phase 3 Step 2 retained Dixon–Coles after leakage-safe feature ablation. Phase 4 adds idempotent scheduled forecasts, daily analyst APIs, strongest-forecast ranking, live performance/calibration measurement, and the mobile analyst dashboard.
+- Done: Phase 3 Step 2 retained Dixon–Coles after leakage-safe feature ablation. Phase 4 adds idempotent scheduled forecasts, daily analyst APIs, strongest-forecast ranking, live performance/calibration measurement, and the mobile analyst dashboard. Phase 5 turns that dashboard into an installable personal analyst desk with traceable expanded analysis, filtering, accessibility, responsive presentation, and browser hardening.
 - Unavailable by design: `BETPREDICTOR_PROMPT.md` is absent, so the explicit approved Phase 3 task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added.
 - Leakage-safe evaluation on the same 2,500-match outer holdout (log loss / Brier): baseline 1.06733 / 0.64551; Poisson 1.02356 / 0.61348; Dixon–Coles 0.99602 / 0.59442; Elo 1.00297 / 0.59867. The earlier Phase 2 baseline was 1.06746 / 0.64559 before simultaneous-kickoff exclusion.
-- Open decisions: Phase 4 is complete and validated. Live accuracy remains explicitly unavailable until scheduled forecasts reach full time and confirmed results arrive. Player analysis remains unavailable because no lawful player-observation dataset is stored; it will not be fabricated.
+- Open decisions: Phase 5 is complete and validated. Live accuracy remains explicitly unavailable until scheduled forecasts reach full time and confirmed results arrive. Player analysis remains unavailable because no lawful player-observation dataset is stored; it will not be fabricated.
+
+## Phase 5 — Professional personal analyst experience
+
+- Reframed the frontend as an independent personal analyst desk with a clear identity, concise methodology, model accountability, and direct navigation between forecasts, performance, methodology, and data coverage.
+- Added previous/today/next date controls, team/league search, confidence filtering, and a forecast-availability filter without changing or hiding the underlying stored data.
+- Added accessible expandable match analysis showing expected goals, Over/Under 2.5, both-teams-to-score probability, the five most likely scorelines, evidence notes, comparative model strength, immutable prediction ID, model version, generation time, and input cutoff.
+- Expanded analyst evidence with expected-goal and BTTS notes derived directly from stored model probabilities. No narrative uses unavailable lineups, injuries, player form, odds, or other invented inputs.
+- Added live calibration-detail rendering when completed forecasts exist, while retaining a clear unavailable state before an honest sample accumulates.
+- Added a skip link, keyboard focus treatment, semantic navigation, native expandable details, reduced-motion support, responsive filters, and verified desktop/mobile layouts.
+- Added an installable Progressive Web App manifest, 192px/512px application icons, Chrome install prompt handling, and an offline application shell. The service worker bypasses forecast APIs and health endpoints so analytical data is never silently served stale.
+- Chrome verification: a fresh headless Chrome profile loaded the real local site, exposed the in-page Install button through `beforeinstallprompt`, registered the service worker, and populated its shell cache. The manifest and service worker were served with the required security policy; the manifest uses `application/manifest+json`.
+- Hardened the Go web boundary with a same-origin Content Security Policy, restricted browser permissions, framing denial, MIME-sniffing protection, no-referrer policy, and no-store API caching. Go regression tests verify the headers and installable frontend assets.
+- Visual verification: headless Chromium rendered the populated 2026-11-19 analyst desk at 1440px and 390px widths; forecasts, controls, rankings, and analysis affordances were readable at both sizes. Temporary screenshots were deleted.
+- Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (19 passed with the 30-second timeout active), `ruff check .`, and `curl localhost:8080/health` all passed.
 
 ## Phase 4 — Daily football intelligence and accountability
 

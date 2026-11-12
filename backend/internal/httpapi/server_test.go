@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"betpredictor/backend/internal/forecast"
@@ -23,6 +24,52 @@ func TestHealth(t *testing.T) {
 	server.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", response.Code)
+	}
+}
+
+func TestSecurityHeadersAndAPINoStore(t *testing.T) {
+	server := &Server{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	request := httptest.NewRequest(http.MethodGet, "/api/unknown", nil)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	for _, name := range []string{
+		"Content-Security-Policy", "Permissions-Policy", "Referrer-Policy",
+		"X-Content-Type-Options", "X-Frame-Options",
+	} {
+		if response.Header().Get(name) == "" {
+			t.Fatalf("expected %s header", name)
+		}
+	}
+	if response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected API no-store cache policy")
+	}
+}
+
+func TestInstallableFrontendAssetsAreServed(t *testing.T) {
+	frontend := fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html><title>BetPredictor</title>")},
+		"manifest.webmanifest": {Data: []byte(`{"name":"BetPredictor"}`)},
+		"service-worker.js":    {Data: []byte("self.addEventListener('fetch', () => {})")},
+		"icons/icon-192.png":   {Data: []byte("png")},
+		"icons/icon-512.png":   {Data: []byte("png")},
+	}
+	server := &Server{
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), frontend: frontend,
+	}
+	for _, path := range []string{
+		"/", "/manifest.webmanifest", "/service-worker.js",
+		"/icons/icon-192.png", "/icons/icon-512.png",
+	} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("expected %s to return 200, got %d", path, response.Code)
+		}
+		if path == "/manifest.webmanifest" &&
+			!strings.HasPrefix(response.Header().Get("Content-Type"), "application/manifest+json") {
+			t.Fatalf("unexpected manifest content type %q", response.Header().Get("Content-Type"))
+		}
 	}
 }
 
@@ -57,6 +104,7 @@ func TestAnalystViewAndStrengthAreProbabilityBased(t *testing.T) {
 		"prediction": map[string]any{
 			"1x2":            map[string]float64{"home": 0.55, "draw": 0.25, "away": 0.20},
 			"expected_goals": map[string]float64{"home": 1.7, "away": 0.9},
+			"btts":           map[string]float64{"yes": 0.48, "no": 0.52},
 			"over_under": map[string]any{
 				"2.5": map[string]float64{"over": 0.61, "under": 0.39},
 			},
@@ -78,6 +126,10 @@ func TestAnalystViewAndStrengthAreProbabilityBased(t *testing.T) {
 	}
 	if !strings.Contains(view.Analysis.GoalOutlook, "over 2.5") {
 		t.Fatalf("unexpected goal outlook: %q", view.Analysis.GoalOutlook)
+	}
+	notes := strings.Join(view.Analysis.Notes, " ")
+	if !strings.Contains(notes, "Expected goals") || !strings.Contains(notes, "Both-teams-to-score") {
+		t.Fatalf("expected traceable analyst evidence, got %q", notes)
 	}
 }
 

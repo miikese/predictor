@@ -1,0 +1,26 @@
+{
+  "name": "BetPredictor — Independent Football Analyst",
+  "short_name": "BetPredictor",
+  "description": "Calibrated pre-kickoff football forecasts with transparent evidence and measured performance.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0c100e",
+  "theme_color": "#0c100e",
+  "categories": ["sports", "analytics"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

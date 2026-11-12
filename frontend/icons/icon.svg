@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="BetPredictor">
+  <rect width="512" height="512" rx="112" fill="#0c100e"/>
+  <rect x="72" y="72" width="368" height="368" rx="88" fill="#151d12" stroke="#c9ff61" stroke-width="10"/>
+  <path d="M155 150h111c60 0 96 29 96 77 0 29-15 51-42 64 34 12 52 38 52 72 0 55-40 87-108 87H155V150zm98 119c27 0 42-12 42-34s-15-33-42-33h-31v67h31zm7 128c30 0 46-13 46-38 0-24-16-37-46-37h-38v75h38z" fill="#c9ff61"/>
+</svg>

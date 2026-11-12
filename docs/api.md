@@ -29,10 +29,12 @@ Returns the latest valid pre-kickoff forecast for each stored match on the reque
 - immutable prediction ID, generation source, generation time, and input cutoff;
 - model name/version, confidence tier, and data-quality status;
 - 1X2, expected goals, goal markets, BTTS, and likely scorelines when data is sufficient;
-- a probability-derived analyst headline and goal outlook;
+- a probability-derived analyst headline, goal outlook, expected-goal evidence, BTTS evidence, and ranking notes;
 - the informational and responsible-gambling disclaimer.
 
 Post-kickoff predictions are excluded.
+
+Public API responses use `Cache-Control: no-store`. The service worker deliberately bypasses `/api/`, `/health`, and `/ready`, so installable-app support cannot replace live analytical data with a cached response.
 
 ## `GET /api/v1/forecasts/strongest?date=YYYY-MM-DD&limit=5`
 

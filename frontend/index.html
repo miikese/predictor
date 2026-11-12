@@ -3,35 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="BetPredictor football match intelligence and calibrated forecasts">
-  <title>BetPredictor — Match Intelligence</title>
+  <meta name="description" content="Independent football analysis with calibrated pre-kickoff probabilities, transparent confidence and measured model performance.">
+  <meta name="theme-color" content="#0c100e">
+  <title>BetPredictor — Independent Football Analyst</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#daily-desk">Skip to forecasts</a>
   <header class="site-header">
-    <div>
-      <p class="eyebrow">Football intelligence</p>
-      <h1>BetPredictor</h1>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">BP</span>
+      <div>
+        <p class="eyebrow">Independent football intelligence</p>
+        <h1>BetPredictor</h1>
+      </div>
     </div>
-    <span id="system-state" class="status-pill">Checking data…</span>
+    <nav aria-label="Primary navigation">
+      <a href="#daily-desk">Forecasts</a>
+      <a href="#performance">Performance</a>
+      <a href="#methodology">Methodology</a>
+    </nav>
+    <div class="header-actions">
+      <button id="install-app" class="install-button" type="button" hidden>Install app</button>
+      <span id="system-state" class="status-pill" aria-live="polite">Checking data…</span>
+    </div>
   </header>
 
   <main>
     <section id="provider-banner" class="banner" aria-live="polite">Loading provider status…</section>
 
-    <section class="hero">
-      <div>
-        <p class="eyebrow">Daily analyst desk</p>
-        <h2>Calibrated forecasts, with the evidence in view.</h2>
-        <p>Pre-kickoff probabilities, confidence and data quality are presented alongside the confirmed schedule. No guarantees and no bookmaker promotion.</p>
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="hero-copy">
+        <p class="eyebrow">Personal analyst desk</p>
+        <h2 id="hero-heading">Read the match, measure the model.</h2>
+        <p>Every view starts with immutable pre-kickoff probabilities and ends with evidence: confidence, data quality, expected goals, scorelines and measured performance.</p>
+        <div class="principle-row" aria-label="Analysis principles">
+          <span>Pre-kickoff only</span>
+          <span>League-agnostic</span>
+          <span>Calibrated probabilities</span>
+        </div>
       </div>
-      <label class="date-control">
-        Match date
-        <input id="match-date" type="date">
-      </label>
+      <div class="desk-control">
+        <label class="date-control">
+          Match date
+          <input id="match-date" type="date">
+        </label>
+        <div class="date-actions" aria-label="Change match date">
+          <button id="previous-date" type="button">Previous</button>
+          <button id="today-date" type="button">Today</button>
+          <button id="next-date" type="button">Next</button>
+        </div>
+      </div>
     </section>
 
-    <section aria-labelledby="strongest-heading">
+    <section id="daily-desk" aria-labelledby="strongest-heading">
       <div class="section-heading">
         <div>
           <p class="eyebrow">Model shortlist</p>
@@ -51,10 +79,29 @@
         </div>
         <span id="match-count" class="count">0 matches</span>
       </div>
+      <div class="filter-bar" aria-label="Filter matches">
+        <label>
+          Search team or league
+          <input id="match-search" type="search" placeholder="Start typing…" autocomplete="off">
+        </label>
+        <label>
+          Confidence
+          <select id="confidence-filter">
+            <option value="all">All tiers</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </label>
+        <label class="checkbox-control">
+          <input id="forecast-only" type="checkbox">
+          Forecasts available
+        </label>
+      </div>
       <div id="matches" class="league-list" aria-live="polite"></div>
     </section>
 
-    <section aria-labelledby="performance-heading">
+    <section id="performance" aria-labelledby="performance-heading">
       <div class="section-heading">
         <div>
           <p class="eyebrow">Accountability</p>
@@ -62,7 +109,38 @@
         </div>
       </div>
       <p class="section-intro">Live accuracy uses only immutable forecasts stored before kickoff. Historical holdout scores are labelled separately.</p>
-      <div id="performance" class="performance-grid" aria-live="polite"></div>
+      <div id="performance-cards" class="performance-grid" aria-live="polite"></div>
+    </section>
+
+    <section id="methodology" aria-labelledby="methodology-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">How I read a match</p>
+          <h2 id="methodology-heading">Transparent by design</h2>
+        </div>
+      </div>
+      <div class="method-grid">
+        <article>
+          <span>01</span>
+          <h3>Establish the boundary</h3>
+          <p>Only results available before kickoff enter the model. Predictions are timestamped, versioned and never rewritten.</p>
+        </article>
+        <article>
+          <span>02</span>
+          <h3>Model the score</h3>
+          <p>Dixon–Coles estimates the goal distribution with time decay and low-score correction. Poisson and Elo remain visible for traceability.</p>
+        </article>
+        <article>
+          <span>03</span>
+          <h3>State uncertainty</h3>
+          <p>Confidence combines sample depth, data quality and historical reliability. Missing evidence stays missing.</p>
+        </article>
+        <article>
+          <span>04</span>
+          <h3>Keep score</h3>
+          <p>Log loss, Brier score, accuracy and calibration measure completed forecasts. A strong probability is never a guarantee.</p>
+        </article>
+      </div>
     </section>
 
     <section aria-labelledby="coverage-heading">
@@ -77,8 +155,14 @@
   </main>
 
   <footer>
-    <p>Forecasts are estimates, not guaranteed outcomes. Data availability varies by competition.</p>
-    <p>If you gamble, do so responsibly and only where legal. Never risk money you cannot afford to lose.</p>
+    <div>
+      <strong>BetPredictor</strong>
+      <p>Independent, evidence-led football analysis. No bookmaker links, displayed odds or guaranteed outcomes.</p>
+    </div>
+    <div class="footer-notice">
+      <p>Forecasts are estimates, not guaranteed outcomes. Data availability varies by competition.</p>
+      <p>If you gamble, do so responsibly and only where legal. Never risk money you cannot afford to lose.</p>
+    </div>
   </footer>
   <script src="/js/app.js" defer></script>
 </body>

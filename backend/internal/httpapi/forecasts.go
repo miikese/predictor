@@ -278,6 +278,17 @@ func analyseForecast(view forecastView) analystView {
 		fmt.Sprintf("Confidence: %s; data quality: %s.", view.Confidence, view.DataQuality),
 		fmt.Sprintf("Leading-outcome separation: %.0f percentage points.", margin*100),
 	}
+	if homeXG, homeOK := view.ExpectedGoals["home"]; homeOK {
+		if awayXG, awayOK := view.ExpectedGoals["away"]; awayOK {
+			notes = append(notes, fmt.Sprintf(
+				"Expected goals: %s %.2f, %s %.2f.",
+				view.HomeTeam, homeXG, view.AwayTeam, awayXG,
+			))
+		}
+	}
+	if yes, ok := view.BTTS["yes"]; ok {
+		notes = append(notes, fmt.Sprintf("Both-teams-to-score probability: %.0f%%.", yes*100))
+	}
 	if margin < 0.05 {
 		notes = append(notes, "The outcome distribution is tightly balanced.")
 	}
