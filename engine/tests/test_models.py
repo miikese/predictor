@@ -1,20 +1,23 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.main import app
-from app.evaluation import build_examples, learn_ensemble_weights
+from app.evaluation import build_examples, evaluate, learn_ensemble_weights, target_from_match
 from app.features import phase3_features
+from app.main import create_prediction
 from app.models import (
     ExpectedGoals,
+    dixon_coles_expected_goals,
     elo_model,
+    estimate_rho,
     low_score_factor,
+    matrix_markets,
+    poisson_expected_goals,
     predict,
     score_matrix,
 )
-from app.schemas import MatchRecord, PredictionRequest, TargetMatch
+from app.schemas import EvaluationRequest, MatchRecord, PredictionRequest, TargetMatch
 
 
 def history(count: int) -> list[MatchRecord]:
@@ -27,6 +30,9 @@ def history(count: int) -> list[MatchRecord]:
             MatchRecord(
                 match_id=index + 1,
                 league_id=1,
+                season="2024",
+                round=str(index // 2 + 1),
+                competition_type="league",
                 kickoff_at=start + timedelta(days=index * 3),
                 home_team_id=home,
                 away_team_id=away,
@@ -128,10 +134,7 @@ def test_history_at_or_after_cutoff_is_rejected() -> None:
 
 
 def test_predict_endpoint_returns_disclaimer_and_model_version() -> None:
-    client = TestClient(app)
-    response = client.post("/predict", json=request(20).model_dump(mode="json"))
-    assert response.status_code == 200
-    body = response.json()
+    body = create_prediction(request(20))
     assert body["model"]["version"] == "1.0.0"
     assert "responsibly" in body["disclaimer"]
 
@@ -194,7 +197,51 @@ def test_historical_example_does_not_use_target_result() -> None:
     assert changed_example.components == original_example.components
 
 
-def test_learned_ensemble_weights_are_positive_and_normalized() -> None:
+def test_historical_example_ignores_other_results_at_same_kickoff() -> None:
+    matches = history(42)
+    shared_kickoff = matches[39].kickoff_at
+    matches[40] = matches[40].model_copy(update={"kickoff_at": shared_kickoff})
+    changed = [
+        *matches[:39],
+        matches[39].model_copy(update={"home_score": 12, "away_score": 0}),
+        *matches[40:],
+    ]
+    original_example = build_examples(matches)[0]
+    changed_example = build_examples(changed)[0]
+    assert original_example.index == 40
+    assert changed_example.features == original_example.features
+    assert changed_example.components == original_example.components
+
+
+def test_incremental_components_match_reference_models() -> None:
+    matches = history(41)
+    example = build_examples(matches)[0]
+    target = target_from_match(matches[40])
+    prior = matches[:40]
+    poisson = matrix_markets(
+        score_matrix(poisson_expected_goals(prior, target, matches[40].kickoff_at))
+    )["1x2"]
+    dc_expected = dixon_coles_expected_goals(prior, target, matches[40].kickoff_at)
+    dixon_coles = matrix_markets(
+        score_matrix(dc_expected, estimate_rho(prior, matches[40].kickoff_at))
+    )["1x2"]
+    elo = elo_model(prior, target, include_history=False)["1x2"]
+    for name, expected in {
+        "poisson": poisson,
+        "dixon_coles": dixon_coles,
+        "elo": elo,
+    }.items():
+        assert example.components[name] == pytest.approx(expected)
+
+
+def test_evaluation_uses_small_chronological_fixture() -> None:
+    report = evaluate(EvaluationRequest(matches=history(70), holdout_fraction=0.2))
+    assert report["evaluated_matches"] == 20
+    assert report["metrics"]["dixon_coles"]["log_loss"] > 0
+    assert report["metrics"]["ml_form"] == report["metrics"]["dixon_coles"]
+
+
+def test_learned_ensemble_weights_are_nonnegative_and_normalized() -> None:
     components = {
         "poisson": {"home": 0.4, "draw": 0.3, "away": 0.3},
         "dixon_coles": {"home": 0.5, "draw": 0.25, "away": 0.25},
@@ -206,5 +253,5 @@ def test_learned_ensemble_weights_are_positive_and_normalized() -> None:
         ("poisson", "dixon_coles", "elo", "ml"),
         0.1,
     )
-    assert all(weight > 0 for weight in weights.values())
+    assert all(weight >= 0 for weight in weights.values())
     assert sum(weights.values()) == pytest.approx(1.0)

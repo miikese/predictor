@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 
 from app.schemas import MatchRecord, TargetMatch
@@ -55,139 +57,183 @@ def phase3_features(
     base_probabilities: Mapping[str, Mapping[str, float]],
 ) -> dict[str, float | None]:
     """Build supported features while preserving unavailable values as None."""
-    features: dict[str, float | None] = {
-        "poisson_home": base_probabilities["poisson"]["home"],
-        "poisson_draw": base_probabilities["poisson"]["draw"],
-        "dixon_coles_home": base_probabilities["dixon_coles"]["home"],
-        "dixon_coles_draw": base_probabilities["dixon_coles"]["draw"],
-        "elo_home": base_probabilities["elo"]["home"],
-        "elo_draw": base_probabilities["elo"]["draw"],
-    }
+    state = FeatureState()
+    for match in sorted(history, key=lambda item: (item.kickoff_at, item.match_id)):
+        if match.kickoff_at < input_cutoff:
+            state.update(match)
+    return state.features(target, input_cutoff, base_probabilities)
 
-    team_form = {
-        target.home_team_id: _weighted_team_totals(),
-        target.away_team_id: _weighted_team_totals(),
-    }
-    home_venue = _weighted_team_totals()
-    away_venue = _weighted_team_totals()
-    last_played: dict[int, datetime | None] = {
-        target.home_team_id: None,
-        target.away_team_id: None,
-    }
-    prior_appearance = {target.home_team_id: False, target.away_team_id: False}
-    congestion = {target.home_team_id: 0, target.away_team_id: 0}
-    head_to_head = _weighted_team_totals()
-    season_home_wins = season_draws = season_matches = season_goals = 0
 
-    for match in history:
-        if match.kickoff_at >= input_cutoff:
-            continue
-        weight = _decay_weight(match.kickoff_at, input_cutoff)
-        for team_id in (target.home_team_id, target.away_team_id):
-            team_result = _team_result(match, team_id)
-            if team_result is None:
-                continue
-            points, goal_difference = team_result
-            totals = team_form[team_id]
-            _add_weighted(totals, weight, points, goal_difference)
-            prior_appearance[team_id] = True
-            if last_played[team_id] is None or match.kickoff_at > last_played[team_id]:
-                last_played[team_id] = match.kickoff_at
-            age_days = (input_cutoff - match.kickoff_at).total_seconds() / 86400.0
-            if age_days <= CONGESTION_WINDOW_DAYS:
-                congestion[team_id] += 1
+@dataclass
+class WeightedTotals:
+    weight: float = 0.0
+    points: float = 0.0
+    goal_difference: float = 0.0
+    as_of: datetime | None = None
 
-        if match.home_team_id == target.home_team_id:
-            home_result = _team_result(match, target.home_team_id)
-            if home_result is None:
-                raise ValueError("home venue result is unavailable")
-            points, goal_difference = home_result
-            _add_weighted(home_venue, weight, points, goal_difference)
-        if match.away_team_id == target.away_team_id:
-            away_result = _team_result(match, target.away_team_id)
-            if away_result is None:
-                raise ValueError("away venue result is unavailable")
-            points, goal_difference = away_result
-            _add_weighted(away_venue, weight, points, goal_difference)
+    def decay_to(self, cutoff: datetime) -> None:
+        if self.as_of is None:
+            self.as_of = cutoff
+            return
+        if cutoff < self.as_of:
+            raise ValueError("feature state cannot move backwards")
+        elapsed_days = (cutoff - self.as_of).total_seconds() / 86400.0
+        factor = math.exp(-math.log(2.0) * elapsed_days / FORM_HALF_LIFE_DAYS)
+        self.weight *= factor
+        self.points *= factor
+        self.goal_difference *= factor
+        self.as_of = cutoff
 
-        if {match.home_team_id, match.away_team_id} == {
-            target.home_team_id,
-            target.away_team_id,
-        }:
-            meeting_result = _team_result(match, target.home_team_id)
-            if meeting_result is None:
-                raise ValueError("head-to-head result is unavailable")
-            points, goal_difference = meeting_result
-            _add_weighted(head_to_head, weight, points, goal_difference)
+    def add(self, cutoff: datetime, points: float, goal_difference: float) -> None:
+        self.decay_to(cutoff)
+        self.weight += 1.0
+        self.points += points
+        self.goal_difference += goal_difference
 
-        if target.season is not None and match.season == target.season:
-            season_matches += 1
-            season_goals += match.home_score + match.away_score
+    def averages(self, cutoff: datetime) -> tuple[float | None, float | None]:
+        self.decay_to(cutoff)
+        if self.weight <= 0:
+            return None, None
+        return self.points / self.weight, self.goal_difference / self.weight
+
+
+class FeatureState:
+    """Incremental pre-kickoff feature state for chronological evaluation."""
+
+    def __init__(self) -> None:
+        self.form: defaultdict[int, WeightedTotals] = defaultdict(WeightedTotals)
+        self.home_venue: defaultdict[int, WeightedTotals] = defaultdict(WeightedTotals)
+        self.away_venue: defaultdict[int, WeightedTotals] = defaultdict(WeightedTotals)
+        self.head_to_head: defaultdict[tuple[int, int], WeightedTotals] = defaultdict(
+            WeightedTotals
+        )
+        self.appearances: defaultdict[int, list[tuple[datetime, str]]] = defaultdict(list)
+        self.seasons: defaultdict[str, dict[str, int]] = defaultdict(
+            lambda: {"matches": 0, "home_wins": 0, "draws": 0, "goals": 0}
+        )
+
+    def features(
+        self,
+        target: TargetMatch,
+        input_cutoff: datetime,
+        base_probabilities: Mapping[str, Mapping[str, float]],
+    ) -> dict[str, float | None]:
+        features: dict[str, float | None] = {
+            "poisson_home": base_probabilities["poisson"]["home"],
+            "poisson_draw": base_probabilities["poisson"]["draw"],
+            "dixon_coles_home": base_probabilities["dixon_coles"]["home"],
+            "dixon_coles_draw": base_probabilities["dixon_coles"]["draw"],
+            "elo_home": base_probabilities["elo"]["home"],
+            "elo_draw": base_probabilities["elo"]["draw"],
+        }
+
+        home_form = self.form[target.home_team_id].averages(input_cutoff)
+        away_form = self.form[target.away_team_id].averages(input_cutoff)
+        features["form_points_difference"] = _difference(home_form[0], away_form[0], 3.0)
+        features["form_goal_difference"] = _difference(home_form[1], away_form[1], 3.0)
+
+        home_venue = self.home_venue[target.home_team_id].averages(input_cutoff)
+        away_venue = self.away_venue[target.away_team_id].averages(input_cutoff)
+        features["venue_points_difference"] = _difference(
+            home_venue[0], away_venue[0], 3.0
+        )
+        features["venue_goal_difference"] = _difference(
+            home_venue[1], away_venue[1], 3.0
+        )
+
+        features["rest_days_difference"] = self._rest_difference(target, input_cutoff)
+        features["congestion_difference"] = self._congestion_difference(target, input_cutoff)
+
+        meetings = self.head_to_head[
+            (target.home_team_id, target.away_team_id)
+        ].averages(input_cutoff)
+        features["head_to_head_points"] = _scale(meetings[0], 3.0)
+        features["head_to_head_goal_difference"] = _scale(meetings[1], 3.0)
+
+        season = self.seasons.get(target.season) if target.season is not None else None
+        if season is not None and season["matches"]:
+            features["season_home_win_rate"] = season["home_wins"] / season["matches"]
+            features["season_draw_rate"] = season["draws"] / season["matches"]
+            features["season_goals_per_match"] = _clamp(
+                (season["goals"] / season["matches"]) / 5.0, 0.0, 1.0
+            )
+        else:
+            features["season_home_win_rate"] = None
+            features["season_draw_rate"] = None
+            features["season_goals_per_match"] = None
+        return features
+
+    def update(self, match: MatchRecord) -> None:
+        home_result = _team_result(match, match.home_team_id)
+        away_result = _team_result(match, match.away_team_id)
+        if home_result is None or away_result is None:
+            raise ValueError("match teams must have a result")
+        home_points, home_goal_difference = home_result
+        away_points, away_goal_difference = away_result
+        self.form[match.home_team_id].add(
+            match.kickoff_at, home_points, home_goal_difference
+        )
+        self.form[match.away_team_id].add(
+            match.kickoff_at, away_points, away_goal_difference
+        )
+        self.home_venue[match.home_team_id].add(
+            match.kickoff_at, home_points, home_goal_difference
+        )
+        self.away_venue[match.away_team_id].add(
+            match.kickoff_at, away_points, away_goal_difference
+        )
+        self.head_to_head[(match.home_team_id, match.away_team_id)].add(
+            match.kickoff_at, home_points, home_goal_difference
+        )
+        self.head_to_head[(match.away_team_id, match.home_team_id)].add(
+            match.kickoff_at, away_points, away_goal_difference
+        )
+        self.appearances[match.home_team_id].append(
+            (match.kickoff_at, match.kickoff_precision)
+        )
+        self.appearances[match.away_team_id].append(
+            (match.kickoff_at, match.kickoff_precision)
+        )
+        if match.season is not None:
+            season = self.seasons[match.season]
+            season["matches"] += 1
+            season["goals"] += match.home_score + match.away_score
             if match.home_score > match.away_score:
-                season_home_wins += 1
+                season["home_wins"] += 1
             elif match.home_score == match.away_score:
-                season_draws += 1
+                season["draws"] += 1
 
-    home_form = _averages(team_form[target.home_team_id])
-    away_form = _averages(team_form[target.away_team_id])
-    features["form_points_difference"] = _difference(home_form[0], away_form[0], 3.0)
-    features["form_goal_difference"] = _difference(home_form[1], away_form[1], 3.0)
+    def _rest_difference(
+        self, target: TargetMatch, input_cutoff: datetime
+    ) -> float | None:
+        if target.kickoff_precision != "time" or input_cutoff > target.kickoff_at:
+            return None
+        home = self.appearances.get(target.home_team_id, [])
+        away = self.appearances.get(target.away_team_id, [])
+        if not home or not away or home[-1][1] != "time" or away[-1][1] != "time":
+            return None
+        home_days = (target.kickoff_at - home[-1][0]).total_seconds() / 86400.0
+        away_days = (target.kickoff_at - away[-1][0]).total_seconds() / 86400.0
+        return _clamp((home_days - away_days) / 14.0, -1.0, 1.0)
 
-    home_venue_average = _averages(home_venue)
-    away_venue_average = _averages(away_venue)
-    features["venue_points_difference"] = _difference(
-        home_venue_average[0], away_venue_average[0], 3.0
-    )
-    features["venue_goal_difference"] = _difference(
-        home_venue_average[1], away_venue_average[1], 3.0
-    )
-
-    features["rest_days_difference"] = _rest_difference(last_played, target, input_cutoff)
-    if all(prior_appearance.values()):
-        features["congestion_difference"] = _clamp(
-            (congestion[target.home_team_id] - congestion[target.away_team_id]) / 5.0,
-            -1.0,
-            1.0,
-        )
-    else:
-        features["congestion_difference"] = None
-
-    head_to_head_average = _averages(head_to_head)
-    features["head_to_head_points"] = _scale(head_to_head_average[0], 3.0)
-    features["head_to_head_goal_difference"] = _scale(head_to_head_average[1], 3.0)
-
-    if season_matches:
-        features["season_home_win_rate"] = season_home_wins / season_matches
-        features["season_draw_rate"] = season_draws / season_matches
-        features["season_goals_per_match"] = _clamp(
-            (season_goals / season_matches) / 5.0, 0.0, 1.0
-        )
-    else:
-        features["season_home_win_rate"] = None
-        features["season_draw_rate"] = None
-        features["season_goals_per_match"] = None
-    return features
-
-
-def _weighted_team_totals() -> dict[str, float]:
-    return {"weight": 0.0, "points": 0.0, "goal_difference": 0.0}
-
-
-def _add_weighted(
-    totals: dict[str, float], weight: float, points: float, goal_difference: float
-) -> None:
-    totals["weight"] += weight
-    totals["points"] += weight * points
-    totals["goal_difference"] += weight * goal_difference
-
-
-def _averages(totals: Mapping[str, float]) -> tuple[float | None, float | None]:
-    if totals["weight"] <= 0:
-        return None, None
-    return (
-        totals["points"] / totals["weight"],
-        totals["goal_difference"] / totals["weight"],
-    )
+    def _congestion_difference(
+        self, target: TargetMatch, input_cutoff: datetime
+    ) -> float | None:
+        counts = []
+        window_start = target.kickoff_at.timestamp() - CONGESTION_WINDOW_DAYS * 86400.0
+        for team_id in (target.home_team_id, target.away_team_id):
+            appearances = self.appearances.get(team_id, [])
+            if not appearances:
+                return None
+            relevant = [
+                (kickoff, precision)
+                for kickoff, precision in appearances
+                if window_start <= kickoff.timestamp() < input_cutoff.timestamp()
+            ]
+            if any(precision != "time" for _, precision in relevant):
+                return None
+            counts.append(len(relevant))
+        return _clamp((counts[0] - counts[1]) / 5.0, -1.0, 1.0)
 
 
 def _team_result(match: MatchRecord, team_id: int) -> tuple[float, float] | None:
@@ -203,11 +249,6 @@ def _team_result(match: MatchRecord, team_id: int) -> tuple[float, float] | None
     return points, float(goals_for - goals_against)
 
 
-def _decay_weight(kickoff: datetime, cutoff: datetime) -> float:
-    age_days = max(0.0, (cutoff - kickoff).total_seconds() / 86400.0)
-    return math.exp(-math.log(2.0) * age_days / FORM_HALF_LIFE_DAYS)
-
-
 def _difference(first: float | None, second: float | None, scale: float) -> float | None:
     if first is None or second is None:
         return None
@@ -218,24 +259,6 @@ def _scale(value: float | None, scale: float) -> float | None:
     if value is None:
         return None
     return _clamp(value / scale, -1.0, 1.0)
-
-
-def _rest_difference(
-    last_played: Mapping[int, datetime | None],
-    target: TargetMatch,
-    input_cutoff: datetime,
-) -> float | None:
-    if target.kickoff_precision != "time":
-        return None
-    home_last = last_played[target.home_team_id]
-    away_last = last_played[target.away_team_id]
-    if home_last is None or away_last is None:
-        return None
-    if input_cutoff > target.kickoff_at:
-        return None
-    home_days = (target.kickoff_at - home_last).total_seconds() / 86400.0
-    away_days = (target.kickoff_at - away_last).total_seconds() / 86400.0
-    return _clamp((home_days - away_days) / 14.0, -1.0, 1.0)
 
 
 def _clamp(value: float, minimum: float, maximum: float) -> float:

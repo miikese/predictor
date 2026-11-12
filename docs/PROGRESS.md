@@ -2,10 +2,21 @@
 
 ## Current summary
 
-- Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible.
-- Failed/unfinished: `BETPREDICTOR_PROMPT.md` is still absent, so the explicit Phase 3 list in the approved task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added. Phase 3 model implementation and validation remain in progress; Phase 4 has not started.
+- Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible. Interrupted Step 2 work was preserved in commit `532a915` on `phase3-wip`.
+- In progress: Phase 3 Step 2 now has bounded tests, strict simultaneous-kickoff leakage protection, exact incremental rolling evaluation, individual feature-set ablations, and out-of-sample ensemble-weight learning. The real 12,472-match evaluation and retain/reject decision are still pending; Phase 4 has not started.
+- Unavailable by design: `BETPREDICTOR_PROMPT.md` is absent, so the explicit approved Phase 3 task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added.
 - Evaluation on 2,500 held-out real matches (log loss / Brier): baseline 1.06746 / 0.64559; Poisson 1.02357 / 0.61349; Dixon–Coles 0.99605 / 0.59444; Elo 1.00297 / 0.59867.
-- Open decisions: retain only Phase 3 feature sets and an ensemble that improve the unchanged chronological holdout; decide from pre-holdout validation whether the available 12,472 matches justify including the ML candidate. Additional licensed data remains optional and is not required for this phase.
+- Open decisions: retain only the pre-holdout-selected Phase 3 feature set and learned ensemble if they improve the unchanged outer holdout. If neither improves Dixon–Coles, keep the Phase 2 production model. Additional licensed data remains optional and is not required for this phase.
+
+## Phase 3 Step 2 recovery — test-hang guard and evaluator foundation
+
+- Preserved all interrupted work first on branch `phase3-wip` as `wip: phase 3 step 2 (unverified)`; no uncommitted work was discarded.
+- Diagnosed the apparent pytest hang independently of rolling evaluation: this environment's AnyIO worker-thread bridge deadlocked even for a trivial synchronous call. Unit tests now exercise route functions directly, while the required Docker health request continues to verify the real HTTP stack.
+- Added pinned `pytest-timeout==2.3.1` with a 30-second signal timeout. The full Python suite uses a 70-match synthetic evaluation fixture and completes without calling the real rolling evaluation.
+- Replaced quadratic repeated-history evaluation with exact decayed sufficient statistics for Poisson, Dixon–Coles, and Elo plus incremental supported-feature state. A regression test proves the incremental probabilities match the original formulas.
+- Added individual ablations for form, venue splits, schedule/rest, head-to-head, competition context, and all supported features. Missing observations remain `None` and are represented by explicit missingness weights rather than zero.
+- Added leakage tests proving target results and other results at the same kickoff cannot affect a prediction. Ensemble weights are learned only from the chronological validation window before the unchanged outer holdout and may assign zero weight to a component.
+- Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (16 passed), `ruff check .`, and `curl localhost:8080/health` all passed.
 
 ## Phase 3 Step 1 — Data-availability audit
 
