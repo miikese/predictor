@@ -521,15 +521,19 @@ type MatchView struct {
 }
 
 type EngineMatch struct {
-	MatchID    int64     `json:"match_id"`
-	LeagueID   int64     `json:"league_id"`
-	KickoffAt  time.Time `json:"kickoff_at"`
-	HomeTeamID int64     `json:"home_team_id"`
-	AwayTeamID int64     `json:"away_team_id"`
-	HomeTeam   string    `json:"home_team"`
-	AwayTeam   string    `json:"away_team"`
-	HomeScore  *int      `json:"home_score,omitempty"`
-	AwayScore  *int      `json:"away_score,omitempty"`
+	MatchID          int64     `json:"match_id"`
+	LeagueID         int64     `json:"league_id"`
+	Season           string    `json:"season"`
+	Round            *string   `json:"round"`
+	CompetitionType  string    `json:"competition_type"`
+	KickoffAt        time.Time `json:"kickoff_at"`
+	KickoffPrecision string    `json:"kickoff_precision"`
+	HomeTeamID       int64     `json:"home_team_id"`
+	AwayTeamID       int64     `json:"away_team_id"`
+	HomeTeam         string    `json:"home_team"`
+	AwayTeam         string    `json:"away_team"`
+	HomeScore        *int      `json:"home_score,omitempty"`
+	AwayScore        *int      `json:"away_score,omitempty"`
 }
 
 type PredictionRequest struct {
@@ -541,11 +545,15 @@ type PredictionRequest struct {
 func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now time.Time) (PredictionRequest, error) {
 	var target EngineMatch
 	err := r.pool.QueryRow(ctx, `
-		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id, h.name, a.name
+		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
+			m.kickoff_at, m.kickoff_precision,
+			m.home_team_id, m.away_team_id, h.name, a.name
 		FROM matches m
+		JOIN leagues l ON l.id=m.league_id
 		JOIN teams h ON h.id=m.home_team_id
 		JOIN teams a ON a.id=m.away_team_id
-		WHERE m.id=$1`, matchID).Scan(&target.MatchID, &target.LeagueID, &target.KickoffAt,
+		WHERE m.id=$1`, matchID).Scan(&target.MatchID, &target.LeagueID, &target.Season,
+		&target.Round, &target.CompetitionType, &target.KickoffAt, &target.KickoffPrecision,
 		&target.HomeTeamID, &target.AwayTeamID, &target.HomeTeam, &target.AwayTeam)
 	if err != nil {
 		return PredictionRequest{}, err
@@ -555,9 +563,11 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 		cutoff = target.KickoffAt
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id,
+		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
+			m.kickoff_at, m.kickoff_precision, m.home_team_id, m.away_team_id,
 			h.name, a.name, m.home_score, m.away_score
 		FROM matches m
+		JOIN leagues l ON l.id=m.league_id
 		JOIN teams h ON h.id=m.home_team_id
 		JOIN teams a ON a.id=m.away_team_id
 		WHERE m.league_id=$1 AND m.status='finished'
@@ -571,7 +581,8 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 	history := make([]EngineMatch, 0)
 	for rows.Next() {
 		var match EngineMatch
-		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.KickoffAt,
+		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.Season, &match.Round,
+			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision,
 			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
 			&match.HomeScore, &match.AwayScore); err != nil {
 			return PredictionRequest{}, err
@@ -586,9 +597,11 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 
 func (r *Repository) FinishedMatches(ctx context.Context) ([]EngineMatch, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT m.id, m.league_id, m.kickoff_at, m.home_team_id, m.away_team_id,
+		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
+			m.kickoff_at, m.kickoff_precision, m.home_team_id, m.away_team_id,
 			h.name, a.name, m.home_score, m.away_score
 		FROM matches m
+		JOIN leagues l ON l.id=m.league_id
 		JOIN teams h ON h.id=m.home_team_id
 		JOIN teams a ON a.id=m.away_team_id
 		WHERE m.status='finished' AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL
@@ -600,7 +613,8 @@ func (r *Repository) FinishedMatches(ctx context.Context) ([]EngineMatch, error)
 	matches := make([]EngineMatch, 0)
 	for rows.Next() {
 		var match EngineMatch
-		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.KickoffAt,
+		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.Season, &match.Round,
+			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision,
 			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
 			&match.HomeScore, &match.AwayScore); err != nil {
 			return nil, err

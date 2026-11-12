@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -6,7 +7,11 @@ from pydantic import BaseModel, Field, model_validator
 class MatchRecord(BaseModel):
     match_id: int
     league_id: int
+    season: str | None = None
+    round: str | None = None
+    competition_type: str | None = None
     kickoff_at: datetime
+    kickoff_precision: Literal["date", "time"] = "time"
     home_team_id: int
     away_team_id: int
     home_team: str
@@ -18,7 +23,11 @@ class MatchRecord(BaseModel):
 class TargetMatch(BaseModel):
     match_id: int
     league_id: int
+    season: str | None = None
+    round: str | None = None
+    competition_type: str | None = None
     kickoff_at: datetime
+    kickoff_precision: Literal["date", "time"] = "time"
     home_team_id: int
     away_team_id: int
     home_team: str

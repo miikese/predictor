@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.main import app
+from app.evaluation import build_examples, learn_ensemble_weights
+from app.features import phase3_features
 from app.models import (
     ExpectedGoals,
     elo_model,
@@ -132,3 +134,77 @@ def test_predict_endpoint_returns_disclaimer_and_model_version() -> None:
     body = response.json()
     assert body["model"]["version"] == "1.0.0"
     assert "responsibly" in body["disclaimer"]
+
+
+def test_phase3_features_ignore_matches_at_or_after_cutoff() -> None:
+    prediction_request = request(20)
+    components = {
+        "poisson": {"home": 0.4, "draw": 0.3, "away": 0.3},
+        "dixon_coles": {"home": 0.45, "draw": 0.3, "away": 0.25},
+        "elo": {"home": 0.42, "draw": 0.28, "away": 0.3},
+    }
+    expected = phase3_features(
+        prediction_request.history,
+        prediction_request.target,
+        prediction_request.input_cutoff,
+        components,
+    )
+    leaked = MatchRecord(
+        match_id=1000,
+        league_id=1,
+        kickoff_at=prediction_request.input_cutoff,
+        home_team_id=10,
+        away_team_id=11,
+        home_team="Team 10",
+        away_team="Team 11",
+        home_score=20,
+        away_score=0,
+    )
+    actual = phase3_features(
+        [*prediction_request.history, leaked],
+        prediction_request.target,
+        prediction_request.input_cutoff,
+        components,
+    )
+    assert actual == expected
+
+
+def test_phase3_missing_observations_remain_none() -> None:
+    prediction_request = request(0)
+    components = {
+        "poisson": {"home": 0.4, "draw": 0.3, "away": 0.3},
+        "dixon_coles": {"home": 0.45, "draw": 0.3, "away": 0.25},
+        "elo": {"home": 0.42, "draw": 0.28, "away": 0.3},
+    }
+    features = phase3_features(
+        [], prediction_request.target, prediction_request.input_cutoff, components
+    )
+    assert features["form_points_difference"] is None
+    assert features["rest_days_difference"] is None
+    assert features["head_to_head_points"] is None
+    assert features["season_home_win_rate"] is None
+
+
+def test_historical_example_does_not_use_target_result() -> None:
+    matches = history(41)
+    changed = [*matches[:-1], matches[-1].model_copy(update={"home_score": 9, "away_score": 0})]
+    original_example = build_examples(matches)[0]
+    changed_example = build_examples(changed)[0]
+    assert changed_example.features == original_example.features
+    assert changed_example.components == original_example.components
+
+
+def test_learned_ensemble_weights_are_positive_and_normalized() -> None:
+    components = {
+        "poisson": {"home": 0.4, "draw": 0.3, "away": 0.3},
+        "dixon_coles": {"home": 0.5, "draw": 0.25, "away": 0.25},
+        "elo": {"home": 0.45, "draw": 0.3, "away": 0.25},
+        "ml": {"home": 0.55, "draw": 0.25, "away": 0.2},
+    }
+    weights = learn_ensemble_weights(
+        [(components, "home"), (components, "draw")],
+        ("poisson", "dixon_coles", "elo", "ml"),
+        0.1,
+    )
+    assert all(weight > 0 for weight in weights.values())
+    assert sum(weights.values()) == pytest.approx(1.0)

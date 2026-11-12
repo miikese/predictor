@@ -236,7 +236,9 @@ def matrix_markets(matrix: list[list[float]]) -> dict[str, Any]:
     }
 
 
-def elo_model(history: list[MatchRecord], target: TargetMatch) -> dict[str, Any]:
+def elo_model(
+    history: list[MatchRecord], target: TargetMatch, include_history: bool = True
+) -> dict[str, Any]:
     ratings: dict[int, float] = defaultdict(lambda: ELO_INITIAL)
     rating_history = []
     for match in sorted(history, key=lambda item: (item.kickoff_at, item.match_id)):
@@ -251,12 +253,13 @@ def elo_model(history: list[MatchRecord], target: TargetMatch) -> dict[str, Any]
         away_after = away_before - change
         ratings[match.home_team_id] = home_after
         ratings[match.away_team_id] = away_after
-        rating_history.extend(
-            [
-                elo_history_row(match, match.home_team_id, home_before, home_after),
-                elo_history_row(match, match.away_team_id, away_before, away_after),
-            ]
-        )
+        if include_history:
+            rating_history.extend(
+                [
+                    elo_history_row(match, match.home_team_id, home_before, home_after),
+                    elo_history_row(match, match.away_team_id, away_before, away_after),
+                ]
+            )
     home_rating = ratings[target.home_team_id]
     away_rating = ratings[target.away_team_id]
     home_no_draw = elo_expected(home_rating + ELO_HOME_ADVANTAGE, away_rating)
