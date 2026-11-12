@@ -39,13 +39,13 @@ Each before/after rating is stored in `elo_rating_history` against the model ver
 
 ## Combined output and fallbacks
 
-For leagues with at least 40 prior matches, the published 1X2 estimate blends Dixon–Coles (70%) and Elo (30%). Goal totals, BTTS, expected goals, and scorelines use the Dixon–Coles matrix. The response also exposes individual model results for traceability.
+For leagues with at least 40 prior matches, model version 1.1.0 publishes the Dixon–Coles 1X2 estimate. Goal totals, BTTS, expected goals, and scorelines also use the Dixon–Coles matrix. Poisson and Elo results remain exposed for traceability. The earlier fixed 70% Dixon–Coles / 30% Elo publication was retired after it scored slightly worse on the leakage-safe holdout.
 
 - 40 or more prior league matches: full model, medium or high confidence depending on total and team-specific samples.
 - 10–39 prior matches: low-confidence Poisson fallback using observed league/team rates.
 - Fewer than 10 prior matches: `insufficient_data`; no probabilities are invented.
 
-## Evaluation
+## Phase 2 evaluation
 
 Evaluation used 12,472 real finished provider matches. Within each league, the newest 20% was held out. Predictions were produced chronologically with expanding history, so no held-out or post-kickoff result was available to an earlier prediction. A trivial baseline used the training split's league-average home/draw/away rates.
 
@@ -57,6 +57,30 @@ Evaluation used 12,472 real finished provider matches. Within each league, the n
 | Elo | 1.00297 | 0.59867 |
 
 Lower is better for both metrics. All three models improved on the trivial baseline over 2,500 held-out matches; Dixon–Coles performed best in this evaluation.
+
+## Phase 3 Step 2 evaluation
+
+Phase 3 kept the same newest-20%-per-league outer holdout membership. Predictions use only results with kickoff times strictly earlier than the target, including when multiple matches share a kickoff. Feature selection and ensemble weights were learned on the preceding chronological validation window, not on the outer holdout.
+
+The leakage-safe rerun produced the following outer-holdout scores. The small difference from the Phase 2 baseline (previously 1.06746 / 0.64559) comes from excluding results at the same kickoff from training inputs.
+
+| Candidate | Log loss | Multiclass Brier score | Decision |
+|---|---:|---:|---|
+| Trivial league baseline | 1.06733 | 0.64551 | Reference only |
+| Poisson | 1.02356 | 0.61348 | Worse than Dixon–Coles |
+| Dixon–Coles | 0.99602 | 0.59442 | Retained production model |
+| Elo | 1.00297 | 0.59867 | Worse than Dixon–Coles |
+| Previous fixed 70% Dixon–Coles / 30% Elo | 0.99647 | 0.59452 | Retired; worse than Dixon–Coles |
+| ML base-model probabilities | 0.99748 | 0.59622 | Not retained |
+| ML + recency-weighted form | 0.99848 | 0.59690 | Not retained |
+| ML + home/away venue splits | 1.00275 | 0.59976 | Not retained |
+| ML + rest/congestion | 0.99939 | 0.59752 | Not retained |
+| ML + head-to-head | 0.99871 | 0.59716 | Not retained |
+| ML + competition context | 0.99804 | 0.59638 | Not retained |
+| ML + all supported features | 1.00316 | 0.59976 | Not retained |
+| Learned ensemble | 0.99602 | 0.59442 | No improvement; not retained |
+
+Pre-holdout validation selected the base-model-only ML candidate, but it did not beat Dixon–Coles on the outer holdout. The learned ensemble assigned weights `0.0 / 1.0 / 0.0 / 0.0` to Poisson / Dixon–Coles / Elo / ML, so it was exactly Dixon–Coles rather than an improvement. No Phase 3 feature set or new ensemble is included in production; version 1.1.0 publishes the retained Dixon–Coles component directly.
 
 ## Known limitations
 

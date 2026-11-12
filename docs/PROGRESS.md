@@ -3,10 +3,23 @@
 ## Current summary
 
 - Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible. Interrupted Step 2 work was preserved in commit `532a915` on `phase3-wip`.
-- In progress: Phase 3 Step 2 now has bounded tests, strict simultaneous-kickoff leakage protection, exact incremental rolling evaluation, individual feature-set ablations, and out-of-sample ensemble-weight learning. The real 12,472-match evaluation and retain/reject decision are still pending; Phase 4 has not started.
+- Done: Phase 3 Step 2 has bounded tests, strict simultaneous-kickoff leakage protection, exact incremental rolling evaluation, individual feature-set ablations, and out-of-sample ensemble-weight learning. The real 12,472-match evaluation retained no Phase 3 candidate; Phase 4 has not started.
 - Unavailable by design: `BETPREDICTOR_PROMPT.md` is absent, so the explicit approved Phase 3 task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added.
-- Evaluation on 2,500 held-out real matches (log loss / Brier): baseline 1.06746 / 0.64559; Poisson 1.02357 / 0.61349; Dixon–Coles 0.99605 / 0.59444; Elo 1.00297 / 0.59867.
-- Open decisions: retain only the pre-holdout-selected Phase 3 feature set and learned ensemble if they improve the unchanged outer holdout. If neither improves Dixon–Coles, keep the Phase 2 production model. Additional licensed data remains optional and is not required for this phase.
+- Leakage-safe evaluation on the same 2,500-match outer holdout (log loss / Brier): baseline 1.06733 / 0.64551; Poisson 1.02356 / 0.61348; Dixon–Coles 0.99602 / 0.59442; Elo 1.00297 / 0.59867. The earlier Phase 2 baseline was 1.06746 / 0.64559 before simultaneous-kickoff exclusion.
+- Open decisions: none for Phase 3 Step 2. Model version 1.1.0 publishes Dixon–Coles directly because every supported feature candidate scored worse, the learned ensemble reduced to 100% Dixon–Coles, and the previous fixed 70/30 Dixon–Coles/Elo blend was slightly worse. Further gains require a separately approved modelling approach or additional lawful observations; Phase 4 remains unstarted.
+
+## Phase 3 Step 2 — Supported features, ablation, and ensemble
+
+- Evaluated exactly 2,500 real matches in the same newest-20%-per-league outer holdout used by Phase 2. Expanding history now excludes all results at or after the target kickoff, including simultaneous matches.
+- Used only audited pre-kickoff inputs: base-model probabilities, recency-weighted form, home/away splits, rest, congestion, prior head-to-head, and season competition context. xG, shots, availability, lineups, and odds were not added or approximated.
+- Preserved missing observations as `None`. The dependency-free multinomial candidate uses explicit missingness indicators, so missing and numeric zero are distinct.
+- Used an earlier per-league chronological validation window to select the ML feature set and learn non-negative ensemble weights. The final holdout was not used to fit those weights.
+- Outer-holdout log loss / Brier by candidate: base-model ML 0.99748 / 0.59622; form 0.99848 / 0.59690; venue 1.00275 / 0.59976; schedule 0.99939 / 0.59752; head-to-head 0.99871 / 0.59716; competition 0.99804 / 0.59638; all supported 1.00316 / 0.59976.
+- Pre-holdout validation selected the base-model-only ML candidate. It did not improve the outer holdout. The learned Poisson / Dixon–Coles / Elo / ML weights were 0.0 / 1.0 / 0.0 / 0.0, producing 0.99602 / 0.59442: exactly Dixon–Coles, not an improvement.
+- The previous production 70% Dixon–Coles / 30% Elo publication scored 0.99647 / 0.59452, slightly worse than Dixon–Coles. Model version 1.1.0 therefore publishes Dixon–Coles directly while retaining Poisson and Elo component output for traceability.
+- Decision: retain no Phase 3 feature set and no new ensemble. Only the already-supported Dixon–Coles component is promoted as the published 1X2 output; no unverified feature candidate was promoted.
+- Performance safeguards: `pytest-timeout==2.3.1` enforces a 30-second per-test limit; evaluation tests use 70 synthetic matches; the real evaluation request has a bounded 15-minute client timeout. Direct 1X2 evaluation and incremental sufficient statistics avoid unused market work and repeated history scans.
+- Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (17 passed with the 30-second timeout active), `ruff check .`, and `curl localhost:8080/health` all passed. The final 2,500-match evaluation was persisted under `phase3-feature-evaluation` version 1.0.0.
 
 ## Phase 3 Step 2 recovery — test-hang guard and evaluator foundation
 

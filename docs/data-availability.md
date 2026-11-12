@@ -39,5 +39,10 @@ it must use only the available pre-kickoff features above. Ensemble weights must
 learned on chronological out-of-sample predictions from data before the final
 holdout. No missing value may be replaced with zero.
 
+Phase 3 Step 2 evaluated every eligible feature set on the unchanged outer holdout.
+None improved Dixon–Coles log loss, and the learned ensemble assigned 100% weight to
+Dixon–Coles. The feature candidates remain documented and testable but are not used
+in production.
+
 Forecasts are informational probability estimates, not guarantees. If you gamble,
 do so responsibly and only where legal. Never risk money you cannot afford to lose.

@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from app.evaluation import build_examples, evaluate, learn_ensemble_weights, target_from_match
 from app.features import phase3_features
 from app.main import create_prediction
+from app.ml import SoftmaxModel
 from app.models import (
     ExpectedGoals,
     dixon_coles_expected_goals,
@@ -82,6 +83,7 @@ def test_full_prediction_probability_rules() -> None:
     assert prediction["expected_goals"]["home"] > 0
     assert prediction["expected_goals"]["away"] > 0
     assert sum(prediction["1x2"].values()) == pytest.approx(1.0)
+    assert prediction["1x2"] == prediction["models"]["dixon_coles"]["1x2"]
     assert sum(prediction["btts"].values()) == pytest.approx(1.0)
     thresholds = prediction["over_under"]
     assert thresholds["1.5"]["over"] >= thresholds["2.5"]["over"]
@@ -135,7 +137,7 @@ def test_history_at_or_after_cutoff_is_rejected() -> None:
 
 def test_predict_endpoint_returns_disclaimer_and_model_version() -> None:
     body = create_prediction(request(20))
-    assert body["model"]["version"] == "1.0.0"
+    assert body["model"]["version"] == "1.1.0"
     assert "responsibly" in body["disclaimer"]
 
 
@@ -188,6 +190,15 @@ def test_phase3_missing_observations_remain_none() -> None:
     assert features["season_home_win_rate"] is None
 
 
+def test_ml_missing_indicator_is_distinct_from_numeric_zero() -> None:
+    model = SoftmaxModel(("feature",))
+    model.weights["home"]["feature"] = 2.0
+    model.weights["home"]["feature__missing"] = -2.0
+    missing = model.predict({"feature": None})
+    numeric_zero = model.predict({"feature": 0.0})
+    assert missing != numeric_zero
+
+
 def test_historical_example_does_not_use_target_result() -> None:
     matches = history(41)
     changed = [*matches[:-1], matches[-1].model_copy(update={"home_score": 9, "away_score": 0})]
@@ -238,6 +249,7 @@ def test_evaluation_uses_small_chronological_fixture() -> None:
     report = evaluate(EvaluationRequest(matches=history(70), holdout_fraction=0.2))
     assert report["evaluated_matches"] == 20
     assert report["metrics"]["dixon_coles"]["log_loss"] > 0
+    assert report["metrics"]["phase2_fixed_ensemble"]["log_loss"] > 0
     assert report["metrics"]["ml_form"] == report["metrics"]["dixon_coles"]
 
 

@@ -12,8 +12,9 @@ import (
 )
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL          string
+	httpClient       *http.Client
+	evaluationClient *http.Client
 }
 
 type Model struct {
@@ -57,6 +58,9 @@ func New(baseURL string) *Client {
 		httpClient: &http.Client{
 			Timeout: 5 * time.Minute,
 		},
+		evaluationClient: &http.Client{
+			Timeout: 15 * time.Minute,
+		},
 	}
 }
 
@@ -82,7 +86,7 @@ func (c *Client) Predict(ctx context.Context, request any) (PredictionResult, er
 }
 
 func (c *Client) Evaluate(ctx context.Context, request any) (EvaluationResult, error) {
-	body, err := c.post(ctx, "/evaluate", request)
+	body, err := c.postWithClient(ctx, c.evaluationClient, "/evaluate", request)
 	if err != nil {
 		return EvaluationResult{}, err
 	}
@@ -95,6 +99,15 @@ func (c *Client) Evaluate(ctx context.Context, request any) (EvaluationResult, e
 }
 
 func (c *Client) post(ctx context.Context, path string, value any) (json.RawMessage, error) {
+	return c.postWithClient(ctx, c.httpClient, path, value)
+}
+
+func (c *Client) postWithClient(
+	ctx context.Context,
+	httpClient *http.Client,
+	path string,
+	value any,
+) (json.RawMessage, error) {
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -105,7 +118,7 @@ func (c *Client) post(ctx context.Context, path string, value any) (json.RawMess
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	response, err := c.httpClient.Do(req)
+	response, err := httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("prediction engine request: %w", err)
 	}

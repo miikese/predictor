@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -433,11 +434,11 @@ func evaluateModels(ctx context.Context, repo *repository.Repository, engineURL 
 		result.EvaluatedMatches, result.Metrics, result.Raw); err != nil {
 		return err
 	}
-	encoded, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
+	var formatted bytes.Buffer
+	if err := json.Indent(&formatted, result.Raw, "", "  "); err != nil {
 		return err
 	}
-	fmt.Println(string(encoded))
+	fmt.Println(formatted.String())
 	return nil
 }
 

@@ -1,6 +1,6 @@
 # BetPredictor
 
-BetPredictor is a football intelligence platform. Phases 1 and 2 provide league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, a mobile-first match dashboard, and calibrated Poisson, Dixon–Coles, and Elo forecasts.
+BetPredictor is a football intelligence platform. Phases 1 and 2 provide league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, a mobile-first match dashboard, and calibrated Poisson, Dixon–Coles, and Elo forecasts. Phase 3 Step 2 evaluated supported pre-kickoff feature and ensemble candidates; none improved Dixon–Coles, so model version 1.1.0 publishes Dixon–Coles directly while retaining the other component forecasts for traceability.
 
 ## Start locally
 

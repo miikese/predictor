@@ -10,8 +10,8 @@ from typing import Any
 
 from app.schemas import MatchRecord, PredictionRequest, TargetMatch
 
-MODEL_NAME = "phase2-football-models"
-MODEL_VERSION = "1.0.0"
+MODEL_NAME = "betpredictor-football-models"
+MODEL_VERSION = "1.1.0"
 MAX_GOALS = 7
 MIN_FULL_MODEL_MATCHES = 40
 MIN_FALLBACK_MATCHES = 10
@@ -56,6 +56,37 @@ def score_matrix(expected: ExpectedGoals, rho: float = 0.0) -> list[list[float]]
     if total <= 0:
         raise ValueError("scoreline matrix has no probability mass")
     return [[value / total for value in row] for row in matrix]
+
+
+def score_outcome_probabilities(
+    expected: ExpectedGoals, rho: float = 0.0
+) -> dict[str, float]:
+    """Calculate normalized 1X2 probabilities without materializing market output."""
+    home_probabilities = [
+        poisson_probability(goals, expected.home) for goals in range(MAX_GOALS + 1)
+    ]
+    away_probabilities = [
+        poisson_probability(goals, expected.away) for goals in range(MAX_GOALS + 1)
+    ]
+    outcomes = {"home": 0.0, "draw": 0.0, "away": 0.0}
+    total = 0.0
+    for home_goals, home_probability in enumerate(home_probabilities):
+        for away_goals, away_probability in enumerate(away_probabilities):
+            probability = home_probability * away_probability
+            probability *= low_score_factor(
+                home_goals, away_goals, expected.home, expected.away, rho
+            )
+            probability = max(0.0, probability)
+            total += probability
+            if home_goals > away_goals:
+                outcomes["home"] += probability
+            elif home_goals == away_goals:
+                outcomes["draw"] += probability
+            else:
+                outcomes["away"] += probability
+    if total <= 0:
+        raise ValueError("scoreline matrix has no probability mass")
+    return {name: probability / total for name, probability in outcomes.items()}
 
 
 def low_score_factor(
@@ -302,7 +333,7 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
         "model": {
             "name": MODEL_NAME,
             "version": MODEL_VERSION,
-            "algorithm": "poisson+dixon-coles+elo",
+            "algorithm": "dixon-coles-primary+poisson+elo-traceability",
             "parameters": model_parameters(),
             "dataset_fingerprint": data_fingerprint,
         },
@@ -347,7 +378,6 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
     dc_matrix = score_matrix(dc_expected, rho)
     dc = matrix_markets(dc_matrix)
     elo = elo_model(history, request.target)
-    consensus = blend_probabilities(dc["1x2"], elo["1x2"], 0.7)
     team_samples = team_sample_counts(history, request.target)
     confidence = "high" if len(history) >= 300 and min(team_samples) >= 20 else "medium"
     return {
@@ -358,7 +388,7 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
         "prediction": {
             "expected_goals": expected_dict(dc_expected),
             "scoreline_matrix": dc_matrix,
-            "1x2": consensus,
+            "1x2": dc["1x2"],
             "over_under": dc["over_under"],
             "btts": dc["btts"],
             "most_likely_scorelines": dc["most_likely_scorelines"],
@@ -388,15 +418,6 @@ def team_sample_counts(history: list[MatchRecord], target: TargetMatch) -> tuple
     return home, away
 
 
-def blend_probabilities(
-    first: dict[str, float], second: dict[str, float], first_weight: float
-) -> dict[str, float]:
-    return {
-        outcome: first_weight * first[outcome] + (1.0 - first_weight) * second[outcome]
-        for outcome in ("home", "draw", "away")
-    }
-
-
 def expected_dict(expected: ExpectedGoals) -> dict[str, float]:
     return {"home": expected.home, "away": expected.away}
 
@@ -410,6 +431,7 @@ def model_parameters() -> dict[str, Any]:
         "elo_initial": ELO_INITIAL,
         "elo_home_advantage": ELO_HOME_ADVANTAGE,
         "elo_k": ELO_K,
+        "published_full_model_1x2": "dixon_coles",
     }
 
 

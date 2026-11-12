@@ -15,28 +15,27 @@ from app.features import (
     VENUE_FEATURES,
     FeatureState,
 )
-from app.ml import SoftmaxModel, TrainingExample
+from app.ml import DEFAULT_EPOCHS, SoftmaxModel, TrainingExample
 from app.models import (
     ELO_HOME_ADVANTAGE,
     ELO_INITIAL,
     ELO_K,
     MIN_FULL_MODEL_MATCHES,
-    MODEL_NAME,
-    MODEL_VERSION,
     TIME_DECAY_HALF_LIFE_DAYS,
     ExpectedGoals,
     clamp,
     elo_expected,
     fingerprint,
     low_score_factor,
-    matrix_markets,
     model_parameters,
-    score_matrix,
+    score_outcome_probabilities,
 )
 from app.schemas import EvaluationRequest, MatchRecord, TargetMatch
 
 MIN_ML_FIT_EXAMPLES = 100
-ENSEMBLE_GRID_STEP = 0.05
+ENSEMBLE_GRID_STEP = 0.1
+EVALUATION_MODEL_NAME = "phase3-feature-evaluation"
+EVALUATION_MODEL_VERSION = "1.0.0"
 FEATURE_SETS = {
     "ml_base_models": BASE_MODEL_FEATURES,
     "ml_form": (*BASE_MODEL_FEATURES, *FORM_FEATURES),
@@ -195,8 +194,8 @@ class RollingModelState:
             "away": (1.0 - draw) * (1.0 - home_no_draw),
         }
         return {
-            "poisson": matrix_markets(score_matrix(poisson_expected))["1x2"],
-            "dixon_coles": matrix_markets(score_matrix(dc_expected, rho))["1x2"],
+            "poisson": score_outcome_probabilities(poisson_expected),
+            "dixon_coles": score_outcome_probabilities(dc_expected, rho),
             "elo": elo,
         }
 
@@ -343,6 +342,12 @@ def evaluate(request: EvaluationRequest) -> dict[str, Any]:
             predictions["trivial_baseline"].append((baseline, example.actual))
             for component_name, probability in example.components.items():
                 predictions[component_name].append((probability, example.actual))
+            phase2_ensemble = blend_components(
+                example.components, {"dixon_coles": 0.7, "elo": 0.3}
+            )
+            predictions["phase2_fixed_ensemble"].append(
+                (phase2_ensemble, example.actual)
+            )
 
         league_reports.append(
             {
@@ -376,12 +381,13 @@ def evaluate(request: EvaluationRequest) -> dict[str, Any]:
 
     return {
         "model": {
-            "name": MODEL_NAME,
-            "version": MODEL_VERSION,
+            "name": EVALUATION_MODEL_NAME,
+            "version": EVALUATION_MODEL_VERSION,
             "algorithm": "poisson+dixon-coles+elo+phase3-candidate-evaluation",
             "parameters": {
                 **model_parameters(),
                 "minimum_ml_fit_examples": MIN_ML_FIT_EXAMPLES,
+                "ml_training_epochs": DEFAULT_EPOCHS,
                 "ensemble_grid_step": ENSEMBLE_GRID_STEP,
                 "feature_sets": {name: list(values) for name, values in FEATURE_SETS.items()},
             },
