@@ -102,8 +102,17 @@ input {
   margin-bottom: 18px;
 }
 
+.section-intro {
+  max-width: 720px;
+  margin: -8px 0 20px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
 .league-list,
-.coverage-grid { display: grid; gap: 16px; margin-bottom: 64px; }
+.coverage-grid,
+.forecast-grid,
+.performance-grid { display: grid; gap: 16px; margin-bottom: 64px; }
 
 .league-card,
 .coverage-card {
@@ -122,11 +131,16 @@ input {
 
 .match-row {
   display: grid;
+  gap: 14px;
+  padding: 15px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.match-core {
+  display: grid;
   grid-template-columns: 72px 1fr auto;
   gap: 12px;
   align-items: center;
-  padding: 15px 16px;
-  border-top: 1px solid var(--line);
 }
 
 .kickoff, .match-status { color: var(--muted); font-size: .78rem; }
@@ -134,6 +148,109 @@ input {
 .score { color: var(--accent); font-variant-numeric: tabular-nums; }
 .empty { padding: 32px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); text-align: center; }
 .error { color: var(--danger); }
+
+.forecast-card,
+.performance-card {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  background: var(--surface);
+}
+
+.forecast-card-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.forecast-card-head p,
+.forecast-card-head h3,
+.forecast-card > p,
+.performance-card > p { margin-bottom: 0; }
+
+.forecast-card-head p { color: var(--muted); font-size: .75rem; }
+.forecast-card-head h3 { margin-top: 5px; font-size: 1rem; }
+.forecast-card-head h3 span { color: var(--muted); font-weight: 500; }
+.forecast-card > p { margin-top: 16px; line-height: 1.45; }
+
+.rank-score {
+  min-width: 48px;
+  border: 1px solid #48642d;
+  border-radius: 10px;
+  padding: 8px;
+  color: var(--accent);
+  text-align: center;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.forecast-summary {
+  padding: 14px;
+  border-radius: 10px;
+  background: #101512;
+}
+
+.forecast-summary p { margin: 12px 0 0; font-size: .84rem; line-height: 1.45; }
+.forecast-summary small { display: block; margin-top: 12px; color: var(--muted); }
+.forecast-unavailable { display: grid; gap: 4px; color: var(--muted); font-size: .78rem; }
+
+.forecast-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: .72rem;
+}
+
+.confidence {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 7px;
+  font-weight: 750;
+}
+
+.forecast-label {
+  color: var(--accent);
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.confidence.high { border-color: #48642d; color: var(--accent); }
+.confidence.medium { border-color: #665b34; color: var(--warning); }
+.confidence.low { border-color: #66423d; color: var(--danger); }
+
+.probability-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.probability-strip > div { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.probability-strip span { color: var(--muted); font-size: .68rem; text-transform: uppercase; }
+.probability-strip strong { font-size: .78rem; font-variant-numeric: tabular-nums; }
+.probability-strip i {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) var(--probability), var(--line) var(--probability));
+}
+
+.analyst-note { color: var(--muted); }
+
+.performance-card.featured { border-color: #48642d; background: #121a11; }
+.performance-card h3 { margin: 0 0 16px; }
+.performance-card > p:last-child { margin-top: 16px; color: var(--muted); font-size: .8rem; line-height: 1.5; }
+
+.metric-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.metric-row > div { padding: 10px; border-radius: 9px; background: var(--surface-2); }
+.metric-row span { display: block; color: var(--muted); font-size: .68rem; text-transform: uppercase; }
+.metric-row strong { display: block; margin-top: 4px; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 
 .coverage-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .coverage-tags span { padding: 5px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: .72rem; }
@@ -149,4 +266,9 @@ footer {
 @media (min-width: 720px) {
   .hero { grid-template-columns: 1fr 240px; align-items: end; }
   .coverage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .forecast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .performance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .match-row { grid-template-columns: minmax(270px, .9fr) minmax(380px, 1.1fr); align-items: center; }
+  .match-core { grid-template-columns: 72px 1fr auto; }
+  .metric-row { grid-template-columns: repeat(4, 1fr); }
 }

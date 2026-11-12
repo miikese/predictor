@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"betpredictor/backend/internal/forecast"
 	"betpredictor/backend/internal/predictionengine"
 	"betpredictor/backend/internal/repository"
 	"github.com/jackc/pgx/v5"
@@ -23,11 +24,12 @@ type Server struct {
 	liveProviderCount int
 	logger            *slog.Logger
 	frontend          fs.FS
-	predictor         predictionClient
+	forecaster        forecastGenerator
 }
 
-type predictionClient interface {
-	Predict(context.Context, any) (predictionengine.PredictionResult, error)
+type forecastGenerator interface {
+	Generate(context.Context, int64, string, time.Time) (forecast.Stored, error)
+	CurrentModel(context.Context) (predictionengine.Model, error)
 }
 
 func New(
@@ -36,7 +38,7 @@ func New(
 	liveProviderCount int,
 	frontend fs.FS,
 	logger *slog.Logger,
-	predictor predictionClient,
+	forecaster forecastGenerator,
 ) (*Server, error) {
 	location, err := time.LoadLocation(timezone)
 	if err != nil {
@@ -44,7 +46,7 @@ func New(
 	}
 	return &Server{
 		repo: repo, location: location, liveProviderCount: liveProviderCount,
-		frontend: frontend, logger: logger, predictor: predictor,
+		frontend: frontend, logger: logger, forecaster: forecaster,
 	}, nil
 }
 
@@ -53,6 +55,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", s.health)
 	mux.HandleFunc("GET /ready", s.ready)
 	mux.HandleFunc("GET /api/v1/matches", s.matches)
+	mux.HandleFunc("GET /api/v1/forecasts", s.forecasts)
+	mux.HandleFunc("GET /api/v1/forecasts/strongest", s.strongestForecasts)
+	mux.HandleFunc("GET /api/v1/performance", s.performance)
 	mux.HandleFunc("GET /api/v1/coverage", s.coverage)
 	mux.HandleFunc("GET /api/v1/status", s.status)
 	mux.HandleFunc("POST /predict", s.predict)
@@ -63,7 +68,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) predict(w http.ResponseWriter, r *http.Request) {
-	if s.predictor == nil {
+	if s.forecaster == nil {
 		writeError(w, http.StatusServiceUnavailable, "engine_unavailable", "Prediction engine is unavailable")
 		return
 	}
@@ -76,56 +81,34 @@ func (s *Server) predict(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "A positive match_id is required")
 		return
 	}
-	input, err := s.repo.PredictionRequest(r.Context(), request.MatchID, time.Now().UTC())
+	stored, err := s.forecaster.Generate(
+		r.Context(), request.MatchID, "manual", time.Now().UTC(),
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "match_not_found", "Match was not found")
 		return
 	}
-	if err != nil {
-		s.logger.Error("load prediction input", "error", err)
-		writeError(w, http.StatusInternalServerError, "query_failed", "Could not load prediction inputs")
+	if errors.Is(err, repository.ErrPredictionClosed) {
+		writeError(
+			w,
+			http.StatusConflict,
+			"prediction_closed",
+			"Predictions can only be created before kickoff for scheduled matches",
+		)
 		return
 	}
-	result, err := s.predictor.Predict(r.Context(), input)
 	if err != nil {
-		s.logger.Error("prediction engine", "error", err)
+		s.logger.Error("generate prediction", "error", err)
 		writeError(w, http.StatusBadGateway, "prediction_failed", "Prediction engine could not produce a result")
 		return
 	}
-	modelVersionID, err := s.repo.RegisterModelVersion(r.Context(), repository.ModelVersionSpec{
-		Name: result.Model.Name, Version: result.Model.Version, Algorithm: result.Model.Algorithm,
-		Parameters: result.Model.Parameters, TrainingDataCutoff: input.InputCutoff,
-		DatasetFingerprint: result.Model.DatasetFingerprint,
-	})
-	if err != nil {
-		s.logger.Error("register model version", "error", err)
-		writeError(w, http.StatusInternalServerError, "storage_failed", "Could not register model version")
-		return
-	}
-	eloHistory := make([]repository.EloRatingRecord, 0, len(result.EloHistory))
-	for _, rating := range result.EloHistory {
-		eloHistory = append(eloHistory, repository.EloRatingRecord{
-			LeagueID: rating.LeagueID, TeamID: rating.TeamID, MatchID: rating.MatchID,
-			RatingBefore: rating.RatingBefore, RatingAfter: rating.RatingAfter, AsOf: rating.AsOf,
-		})
-	}
-	generatedAt := time.Now().UTC()
-	predictionID, err := s.repo.SavePrediction(
-		r.Context(), request.MatchID, modelVersionID, generatedAt, input.InputCutoff,
-		result.Confidence, result.DataQuality, result.Output, eloHistory,
-	)
-	if err != nil {
-		s.logger.Error("store prediction", "error", err)
-		writeError(w, http.StatusInternalServerError, "storage_failed", "Could not store prediction")
-		return
-	}
 	var output map[string]any
-	if err := json.Unmarshal(result.Output, &output); err != nil {
+	if err := json.Unmarshal(stored.Output, &output); err != nil {
 		writeError(w, http.StatusInternalServerError, "encoding_failed", "Could not encode prediction")
 		return
 	}
-	output["prediction_id"] = predictionID
-	output["generated_at"] = generatedAt
+	output["prediction_id"] = stored.PredictionID
+	output["generated_at"] = stored.GeneratedAt
 	writeJSON(w, http.StatusOK, envelope{Data: output})
 }
 

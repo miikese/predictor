@@ -1,6 +1,6 @@
 # BetPredictor
 
-BetPredictor is a football intelligence platform. Phases 1 and 2 provide league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, a mobile-first match dashboard, and calibrated Poisson, Dixon–Coles, and Elo forecasts. Phase 3 Step 2 evaluated supported pre-kickoff feature and ensemble candidates; none improved Dixon–Coles, so model version 1.1.0 publishes Dixon–Coles directly while retaining the other component forecasts for traceability.
+BetPredictor is a football intelligence platform. It provides league-agnostic fixture ingestion, normalized PostgreSQL storage, historical-result backfills, provider health/quota monitoring, calibrated Dixon–Coles forecasts, daily strongest-forecast rankings, and live accuracy/calibration reporting. Phase 3 feature candidates did not improve Dixon–Coles, so model version 1.1.0 publishes Dixon–Coles directly while retaining Poisson and Elo components for traceability.
 
 ## Start locally
 
@@ -60,6 +60,7 @@ docker compose run --rm backend provider-probe
 docker compose run --rm backend import-csv --help
 docker compose run --rm backend backfill-results --previous-seasons 5
 docker compose run --rm backend evaluate-models
+docker compose run --rm backend generate-predictions
 go test ./...
 pytest
 golangci-lint run

@@ -12,6 +12,14 @@ from app.schemas import MatchRecord, PredictionRequest, TargetMatch
 
 MODEL_NAME = "betpredictor-football-models"
 MODEL_VERSION = "1.1.0"
+MODEL_ALGORITHM = "dixon-coles-primary+poisson+elo-traceability"
+MODEL_VALIDATION = {
+    "evaluated_matches": 2500,
+    "log_loss": 0.9960239580397465,
+    "brier_score": 0.5944194894318202,
+    "baseline_log_loss": 1.0673333359781079,
+    "baseline_brier_score": 0.6455051948115801,
+}
 MAX_GOALS = 7
 MIN_FULL_MODEL_MATCHES = 40
 MIN_FALLBACK_MATCHES = 10
@@ -333,7 +341,7 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
         "model": {
             "name": MODEL_NAME,
             "version": MODEL_VERSION,
-            "algorithm": "dixon-coles-primary+poisson+elo-traceability",
+            "algorithm": MODEL_ALGORITHM,
             "parameters": model_parameters(),
             "dataset_fingerprint": data_fingerprint,
         },
@@ -379,7 +387,15 @@ def predict(request: PredictionRequest) -> dict[str, Any]:
     dc = matrix_markets(dc_matrix)
     elo = elo_model(history, request.target)
     team_samples = team_sample_counts(history, request.target)
-    confidence = "high" if len(history) >= 300 and min(team_samples) >= 20 else "medium"
+    historically_validated = (
+        MODEL_VALIDATION["log_loss"] < MODEL_VALIDATION["baseline_log_loss"]
+        and MODEL_VALIDATION["brier_score"] < MODEL_VALIDATION["baseline_brier_score"]
+    )
+    confidence = (
+        "high"
+        if historically_validated and len(history) >= 300 and min(team_samples) >= 20
+        else "medium"
+    )
     return {
         **base,
         "confidence": confidence,
@@ -432,6 +448,16 @@ def model_parameters() -> dict[str, Any]:
         "elo_home_advantage": ELO_HOME_ADVANTAGE,
         "elo_k": ELO_K,
         "published_full_model_1x2": "dixon_coles",
+        "historical_validation": MODEL_VALIDATION,
+    }
+
+
+def current_model() -> dict[str, Any]:
+    return {
+        "name": MODEL_NAME,
+        "version": MODEL_VERSION,
+        "algorithm": MODEL_ALGORITHM,
+        "parameters": model_parameters(),
     }
 
 

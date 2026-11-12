@@ -528,6 +528,7 @@ type EngineMatch struct {
 	CompetitionType  string    `json:"competition_type"`
 	KickoffAt        time.Time `json:"kickoff_at"`
 	KickoffPrecision string    `json:"kickoff_precision"`
+	Status           string    `json:"status"`
 	HomeTeamID       int64     `json:"home_team_id"`
 	AwayTeamID       int64     `json:"away_team_id"`
 	HomeTeam         string    `json:"home_team"`
@@ -546,7 +547,7 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 	var target EngineMatch
 	err := r.pool.QueryRow(ctx, `
 		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
-			m.kickoff_at, m.kickoff_precision,
+			m.kickoff_at, m.kickoff_precision, m.status,
 			m.home_team_id, m.away_team_id, h.name, a.name
 		FROM matches m
 		JOIN leagues l ON l.id=m.league_id
@@ -554,17 +555,18 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 		JOIN teams a ON a.id=m.away_team_id
 		WHERE m.id=$1`, matchID).Scan(&target.MatchID, &target.LeagueID, &target.Season,
 		&target.Round, &target.CompetitionType, &target.KickoffAt, &target.KickoffPrecision,
+		&target.Status,
 		&target.HomeTeamID, &target.AwayTeamID, &target.HomeTeam, &target.AwayTeam)
 	if err != nil {
 		return PredictionRequest{}, err
 	}
 	cutoff := now.UTC()
-	if target.KickoffAt.Before(cutoff) {
-		cutoff = target.KickoffAt
+	if !target.KickoffAt.After(cutoff) || (target.Status != "scheduled" && target.Status != "timed") {
+		return PredictionRequest{}, ErrPredictionClosed
 	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
-			m.kickoff_at, m.kickoff_precision, m.home_team_id, m.away_team_id,
+			m.kickoff_at, m.kickoff_precision, m.status, m.home_team_id, m.away_team_id,
 			h.name, a.name, m.home_score, m.away_score
 		FROM matches m
 		JOIN leagues l ON l.id=m.league_id
@@ -582,7 +584,7 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 	for rows.Next() {
 		var match EngineMatch
 		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.Season, &match.Round,
-			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision,
+			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision, &match.Status,
 			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
 			&match.HomeScore, &match.AwayScore); err != nil {
 			return PredictionRequest{}, err
@@ -598,7 +600,7 @@ func (r *Repository) PredictionRequest(ctx context.Context, matchID int64, now t
 func (r *Repository) FinishedMatches(ctx context.Context) ([]EngineMatch, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT m.id, m.league_id, m.season, m.round, l.competition_type,
-			m.kickoff_at, m.kickoff_precision, m.home_team_id, m.away_team_id,
+			m.kickoff_at, m.kickoff_precision, m.status, m.home_team_id, m.away_team_id,
 			h.name, a.name, m.home_score, m.away_score
 		FROM matches m
 		JOIN leagues l ON l.id=m.league_id
@@ -614,7 +616,7 @@ func (r *Repository) FinishedMatches(ctx context.Context) ([]EngineMatch, error)
 	for rows.Next() {
 		var match EngineMatch
 		if err := rows.Scan(&match.MatchID, &match.LeagueID, &match.Season, &match.Round,
-			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision,
+			&match.CompetitionType, &match.KickoffAt, &match.KickoffPrecision, &match.Status,
 			&match.HomeTeamID, &match.AwayTeamID, &match.HomeTeam, &match.AwayTeam,
 			&match.HomeScore, &match.AwayScore); err != nil {
 			return nil, err
@@ -680,9 +682,13 @@ func (r *Repository) SavePrediction(
 	inputCutoff time.Time,
 	confidence string,
 	dataQuality string,
+	generationSource string,
 	output json.RawMessage,
 	eloHistory []EloRatingRecord,
 ) (int64, error) {
+	if generationSource != "manual" && generationSource != "scheduled" {
+		return 0, fmt.Errorf("invalid prediction generation source %q", generationSource)
+	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
@@ -704,17 +710,153 @@ func (r *Repository) SavePrediction(
 	err = tx.QueryRow(ctx, `
 		INSERT INTO predictions
 			(match_id, model_version_id, generated_at, input_data_cutoff,
-			 confidence_tier, data_quality_status, output)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+			 confidence_tier, data_quality_status, generation_source, output)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		RETURNING id`, matchID, modelVersionID, generatedAt, inputCutoff,
-		confidence, dataQuality, output).Scan(&predictionID)
+		confidence, dataQuality, generationSource, output).Scan(&predictionID)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+			pgErr.ConstraintName == "predictions_scheduled_match_model_idx" {
+			return 0, ErrScheduledPredictionExists
+		}
 		return 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return predictionID, nil
+}
+
+var (
+	ErrPredictionClosed          = errors.New("prediction is closed after kickoff")
+	ErrScheduledPredictionExists = errors.New("scheduled prediction already exists")
+)
+
+func (r *Repository) PendingPredictionMatchIDs(
+	ctx context.Context,
+	start time.Time,
+	end time.Time,
+	modelName string,
+	modelVersion string,
+) ([]int64, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT m.id
+		FROM matches m
+		WHERE m.kickoff_at > $1 AND m.kickoff_at < $2
+		  AND m.kickoff_precision='time'
+		  AND m.status IN ('scheduled', 'timed')
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM predictions p
+			JOIN model_versions mv ON mv.id=p.model_version_id
+			WHERE p.match_id=m.id
+			  AND p.generation_source='scheduled'
+			  AND mv.name=$3 AND mv.version=$4
+		  )
+		ORDER BY m.kickoff_at, m.id`, start.UTC(), end.UTC(), modelName, modelVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+type ForecastRecord struct {
+	PredictionID     int64
+	MatchID          int64
+	League           string
+	Country          string
+	KickoffAt        time.Time
+	KickoffPrecision string
+	MatchStatus      string
+	HomeTeam         string
+	AwayTeam         string
+	HomeScore        *int
+	AwayScore        *int
+	GeneratedAt      time.Time
+	InputCutoff      time.Time
+	GenerationSource string
+	Confidence       string
+	DataQuality      string
+	ModelName        string
+	ModelVersion     string
+	Output           json.RawMessage
+}
+
+func (r *Repository) ForecastsBetween(
+	ctx context.Context, start time.Time, end time.Time,
+) ([]ForecastRecord, error) {
+	return r.forecastRecords(ctx, `
+		SELECT DISTINCT ON (m.id)
+			p.id, m.id, l.name, l.country_name, m.kickoff_at, m.kickoff_precision,
+			m.status, h.name, a.name, m.home_score, m.away_score,
+			p.generated_at, p.input_data_cutoff, p.generation_source,
+			p.confidence_tier, p.data_quality_status, mv.name, mv.version, p.output
+		FROM matches m
+		JOIN leagues l ON l.id=m.league_id
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		JOIN predictions p ON p.match_id=m.id
+		JOIN model_versions mv ON mv.id=p.model_version_id
+		WHERE m.kickoff_at >= $1 AND m.kickoff_at < $2
+		  AND p.generated_at < m.kickoff_at
+		  AND p.input_data_cutoff < m.kickoff_at
+		ORDER BY m.id, p.generated_at DESC`, start.UTC(), end.UTC())
+}
+
+func (r *Repository) CompletedForecasts(ctx context.Context) ([]ForecastRecord, error) {
+	return r.forecastRecords(ctx, `
+		SELECT DISTINCT ON (m.id, mv.id)
+			p.id, m.id, l.name, l.country_name, m.kickoff_at, m.kickoff_precision,
+			m.status, h.name, a.name, m.home_score, m.away_score,
+			p.generated_at, p.input_data_cutoff, p.generation_source,
+			p.confidence_tier, p.data_quality_status, mv.name, mv.version, p.output
+		FROM matches m
+		JOIN leagues l ON l.id=m.league_id
+		JOIN teams h ON h.id=m.home_team_id
+		JOIN teams a ON a.id=m.away_team_id
+		JOIN predictions p ON p.match_id=m.id
+		JOIN model_versions mv ON mv.id=p.model_version_id
+		WHERE m.status='finished'
+		  AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL
+		  AND p.generated_at < m.kickoff_at
+		  AND p.input_data_cutoff < m.kickoff_at
+		ORDER BY m.id, mv.id, p.generated_at DESC`)
+}
+
+func (r *Repository) forecastRecords(
+	ctx context.Context, query string, arguments ...any,
+) ([]ForecastRecord, error) {
+	rows, err := r.pool.Query(ctx, query, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ForecastRecord, 0)
+	for rows.Next() {
+		var item ForecastRecord
+		if err := rows.Scan(
+			&item.PredictionID, &item.MatchID, &item.League, &item.Country,
+			&item.KickoffAt, &item.KickoffPrecision, &item.MatchStatus,
+			&item.HomeTeam, &item.AwayTeam, &item.HomeScore, &item.AwayScore,
+			&item.GeneratedAt, &item.InputCutoff, &item.GenerationSource,
+			&item.Confidence, &item.DataQuality, &item.ModelName, &item.ModelVersion,
+			&item.Output,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (r *Repository) SaveEvaluation(

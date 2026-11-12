@@ -19,6 +19,7 @@ import (
 
 	"betpredictor/backend/internal/config"
 	"betpredictor/backend/internal/domain"
+	"betpredictor/backend/internal/forecast"
 	"betpredictor/backend/internal/httpapi"
 	"betpredictor/backend/internal/predictionengine"
 	"betpredictor/backend/internal/providers/apifootball"
@@ -77,10 +78,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		return backfillResults(ctx, repo, providers, args)
 	case "evaluate-models":
 		return evaluateModels(ctx, repo, cfg.EngineURL)
+	case "generate-predictions":
+		return generatePredictions(ctx, repo, cfg)
 	case "import-csv":
 		return importCSV(ctx, repo, cfg, args)
 	default:
-		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, backfill-results, evaluate-models, or import-csv", command)
+		return fmt.Errorf("unknown command %q; use serve, migrate, sync, provider-probe, provider-window-report, backfill-results, evaluate-models, generate-predictions, or import-csv", command)
 	}
 }
 
@@ -126,9 +129,11 @@ func serve(ctx context.Context, repo *repository.Repository, cfg config.Config, 
 	if err != nil {
 		return err
 	}
+	engineClient := predictionengine.New(cfg.EngineURL)
+	forecaster := forecast.New(repo, engineClient)
 	api, err := httpapi.New(
 		repo, cfg.Timezone, len(providers), frontend, logger,
-		predictionengine.New(cfg.EngineURL),
+		forecaster,
 	)
 	if err != nil {
 		return err
@@ -145,6 +150,8 @@ func serve(ctx context.Context, repo *repository.Repository, cfg config.Config, 
 	defer cancel()
 	go service.NewScheduler(
 		service.NewSyncer(repo, providers, cfg.FixtureDaysAhead, logger),
+		forecaster,
+		cfg.PredictionDaysAhead,
 		cfg.SyncInterval,
 		logger,
 	).Run(serviceContext)
@@ -164,6 +171,28 @@ func serve(ctx context.Context, repo *repository.Repository, cfg config.Config, 
 		return nil
 	}
 	return err
+}
+
+func generatePredictions(
+	ctx context.Context, repo *repository.Repository, cfg config.Config,
+) error {
+	start := time.Now().UTC()
+	end := start.AddDate(0, 0, cfg.PredictionDaysAhead)
+	result, err := forecast.New(
+		repo, predictionengine.New(cfg.EngineURL),
+	).GenerateWindow(ctx, start, end)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(encoded))
+	if result.Failed > 0 {
+		return fmt.Errorf("%d predictions failed", result.Failed)
+	}
+	return nil
 }
 
 func providerProbe(ctx context.Context, providers []domain.Provider) error {

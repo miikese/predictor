@@ -21,14 +21,26 @@
 
     <section class="hero">
       <div>
-        <p class="eyebrow">Daily fixture desk</p>
-        <h2>Matches, organized without the noise.</h2>
-        <p>Live-provider and imported fixture data are normalized into one league-agnostic view.</p>
+        <p class="eyebrow">Daily analyst desk</p>
+        <h2>Calibrated forecasts, with the evidence in view.</h2>
+        <p>Pre-kickoff probabilities, confidence and data quality are presented alongside the confirmed schedule. No guarantees and no bookmaker promotion.</p>
       </div>
       <label class="date-control">
         Match date
         <input id="match-date" type="date">
       </label>
+    </section>
+
+    <section aria-labelledby="strongest-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Model shortlist</p>
+          <h2 id="strongest-heading">Strongest forecasts</h2>
+        </div>
+        <span class="count">Probability-based</span>
+      </div>
+      <p class="section-intro">Ranked by confidence, data quality and outcome separation—not by odds or promised certainty.</p>
+      <div id="strongest" class="forecast-grid" aria-live="polite"></div>
     </section>
 
     <section aria-labelledby="matches-heading">
@@ -40,6 +52,17 @@
         <span id="match-count" class="count">0 matches</span>
       </div>
       <div id="matches" class="league-list" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="performance-heading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">Accountability</p>
+          <h2 id="performance-heading">Model performance</h2>
+        </div>
+      </div>
+      <p class="section-intro">Live accuracy uses only immutable forecasts stored before kickoff. Historical holdout scores are labelled separately.</p>
+      <div id="performance" class="performance-grid" aria-live="polite"></div>
     </section>
 
     <section aria-labelledby="coverage-heading">

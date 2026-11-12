@@ -85,6 +85,35 @@ func (c *Client) Predict(ctx context.Context, request any) (PredictionResult, er
 	return result, nil
 }
 
+func (c *Client) CurrentModel(ctx context.Context) (Model, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/model", nil)
+	if err != nil {
+		return Model{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	response, err := c.httpClient.Do(req)
+	if err != nil {
+		return Model{}, fmt.Errorf("prediction engine request: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return Model{}, err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return Model{}, fmt.Errorf(
+			"prediction engine returned HTTP %d: %s",
+			response.StatusCode,
+			truncate(body, 500),
+		)
+	}
+	var model Model
+	if err := json.Unmarshal(body, &model); err != nil {
+		return Model{}, fmt.Errorf("decode engine model: %w", err)
+	}
+	return model, nil
+}
+
 func (c *Client) Evaluate(ctx context.Context, request any) (EvaluationResult, error) {
 	body, err := c.postWithClient(ctx, c.evaluationClient, "/evaluate", request)
 	if err != nil {

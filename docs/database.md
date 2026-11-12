@@ -9,7 +9,7 @@ Phase 1 domain tables:
 - `provider_sync_logs`: auditable ingestion attempts and counts.
 - `league_season_coverage`: provider-specific accessible, refused, and unavailable historical seasons with observed match counts.
 - `model_versions`: immutable-by-convention version metadata, parameters, training cutoff, and dataset fingerprint.
-- `predictions`: immutable, timestamped prediction outputs tied to a match, model version, and input cutoff.
+- `predictions`: immutable, timestamped prediction outputs tied to a match, model version, input cutoff, and manual/scheduled generation source. A partial unique index makes scheduled generation idempotent per match and model version while still permitting separately timestamped manual forecast updates.
 - `elo_rating_history`: chronological before/after Elo ratings tied to source matches and model versions.
 - `model_evaluations`: holdout strategy and stored log-loss/Brier evaluation results.
 

@@ -20,3 +20,10 @@ func TestRejectsBudgetAboveProviderLimit(t *testing.T) {
 		t.Fatal("expected invalid budget error")
 	}
 }
+
+func TestRejectsPredictionWindowBeyondSevenDays(t *testing.T) {
+	t.Setenv("PREDICTION_DAYS_AHEAD", "8")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid prediction window error")
+	}
+}

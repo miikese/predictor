@@ -3,10 +3,27 @@
 ## Current summary
 
 - Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible. Interrupted Step 2 work was preserved in commit `532a915` on `phase3-wip`.
-- Done: Phase 3 Step 2 has bounded tests, strict simultaneous-kickoff leakage protection, exact incremental rolling evaluation, individual feature-set ablations, and out-of-sample ensemble-weight learning. The real 12,472-match evaluation retained no Phase 3 candidate; Phase 4 has not started.
+- Done: Phase 3 Step 2 retained Dixon–Coles after leakage-safe feature ablation. Phase 4 adds idempotent scheduled forecasts, daily analyst APIs, strongest-forecast ranking, live performance/calibration measurement, and the mobile analyst dashboard.
 - Unavailable by design: `BETPREDICTOR_PROMPT.md` is absent, so the explicit approved Phase 3 task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added.
 - Leakage-safe evaluation on the same 2,500-match outer holdout (log loss / Brier): baseline 1.06733 / 0.64551; Poisson 1.02356 / 0.61348; Dixon–Coles 0.99602 / 0.59442; Elo 1.00297 / 0.59867. The earlier Phase 2 baseline was 1.06746 / 0.64559 before simultaneous-kickoff exclusion.
-- Open decisions: none for Phase 3 Step 2. Model version 1.1.0 publishes Dixon–Coles directly because every supported feature candidate scored worse, the learned ensemble reduced to 100% Dixon–Coles, and the previous fixed 70/30 Dixon–Coles/Elo blend was slightly worse. Further gains require a separately approved modelling approach or additional lawful observations; Phase 4 remains unstarted.
+- Open decisions: Phase 4 is complete and validated. Live accuracy remains explicitly unavailable until scheduled forecasts reach full time and confirmed results arrive. Player analysis remains unavailable because no lawful player-observation dataset is stored; it will not be fabricated.
+
+## Phase 4 — Daily football intelligence and accountability
+
+- Added migration `000004_daily_forecasts`: predictions now record `manual` or `scheduled` generation source, and scheduled creation is idempotent per match/model version without weakening prediction immutability.
+- Added a shared Go forecast service used by `POST /predict`, the scheduler, and the new `generate-predictions` command. Manual and scheduled forecasts use the same pre-kickoff input boundary and model-version storage path.
+- Closed the historical-prediction loophole: predictions at or after kickoff and predictions for non-scheduled matches now return `prediction_closed` rather than storing information that could already include the result.
+- After every sync cycle, the scheduler generates forecasts for exact-time fixtures in the configurable `PREDICTION_DAYS_AHEAD` window. Date-only fixtures are skipped because their exact pre-kickoff boundary is unknown.
+- Added `GET /api/v1/forecasts`, `GET /api/v1/forecasts/strongest`, and `GET /api/v1/performance`. All displayed forecasts were stored before kickoff; performance excludes invalid/post-kickoff rows and uses accuracy, log loss, multiclass Brier score, and calibration bins.
+- Strongest forecasts are ranked from confidence, data quality, leading probability, and outcome separation. No odds, bookmakers, stakes, value-bet language, or guarantees are present.
+- Added probability-derived analyst commentary that remains traceable to the stored 1X2 and goal-market probabilities. Confirmed fixture/result fields and predicted information are visibly separated.
+- Confidence now includes historical model reliability: High requires adequate samples, good data, and a model version proven to beat the chronological baseline on both log loss and Brier score.
+- Rebuilt the mobile dashboard as a daily analyst desk with strongest forecasts, fixture-level probability bars, confidence/data-quality labels, model traceability, historical validation, live performance, coverage, and the responsible-gambling disclaimer.
+- Real local verification: a seven-day generation run found 8 candidates and stored all 8 with zero failures; the immediate repeat found 0 candidates, proving idempotency. Forecast and strongest-ranking APIs returned the stored model 1.1.0 forecasts. Live performance correctly remains empty because none of those matches has finished yet.
+- Cutoff verification: requesting a prediction for finished match 306 returned `409 prediction_closed`; the prediction count for that match remained zero, proving the rejected request did not write a row.
+- Visual verification: headless Chromium rendered the populated 2026-11-19 analyst desk with five ranked forecasts and seven confirmed fixtures; the responsive layout and probability labelling were readable and correctly separated.
+- Tests added for scheduled generation/idempotency, post-kickoff rejection, analyst summaries, ranking inputs, proper scoring rules, probability bounds, deterministic output, historical reliability, and prediction-window validation.
+- Validation: `docker compose up -d --build`, `go test ./...`, `golangci-lint run`, `pytest` (19 passed with the 30-second timeout active), `ruff check .`, and `curl localhost:8080/health` all passed.
 
 ## Phase 3 Step 2 — Supported features, ablation, and ensemble
 

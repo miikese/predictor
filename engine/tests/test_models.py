@@ -9,6 +9,7 @@ from app.main import create_prediction
 from app.ml import SoftmaxModel
 from app.models import (
     ExpectedGoals,
+    current_model,
     dixon_coles_expected_goals,
     elo_model,
     estimate_rho,
@@ -66,7 +67,7 @@ def request(count: int) -> PredictionRequest:
 
 def test_scoreline_matrix_is_nonnegative_and_normalized() -> None:
     matrix = score_matrix(ExpectedGoals(home=1.7, away=1.1), rho=-0.05)
-    assert all(value >= 0 for row in matrix for value in row)
+    assert all(0 <= value <= 1 for row in matrix for value in row)
     assert sum(sum(row) for row in matrix) == pytest.approx(1.0)
 
 
@@ -83,6 +84,7 @@ def test_full_prediction_probability_rules() -> None:
     assert prediction["expected_goals"]["home"] > 0
     assert prediction["expected_goals"]["away"] > 0
     assert sum(prediction["1x2"].values()) == pytest.approx(1.0)
+    assert all(0 <= value <= 1 for value in prediction["1x2"].values())
     assert prediction["1x2"] == prediction["models"]["dixon_coles"]["1x2"]
     assert sum(prediction["btts"].values()) == pytest.approx(1.0)
     thresholds = prediction["over_under"]
@@ -92,6 +94,19 @@ def test_full_prediction_probability_rules() -> None:
         assert market["over"] + market["under"] == pytest.approx(1.0)
     scorelines = prediction["most_likely_scorelines"]
     assert scorelines == sorted(scorelines, key=lambda item: item["probability"], reverse=True)
+
+
+def test_identical_inputs_and_model_version_are_deterministic() -> None:
+    prediction_request = request(60)
+    assert predict(prediction_request) == predict(prediction_request)
+
+
+def test_current_model_exposes_historical_reliability() -> None:
+    model = current_model()
+    validation = model["parameters"]["historical_validation"]
+    assert model["version"] == "1.1.0"
+    assert validation["evaluated_matches"] == 2500
+    assert validation["log_loss"] < validation["baseline_log_loss"]
 
 
 def test_elo_history_is_chronological_and_finite() -> None:

@@ -22,9 +22,29 @@ Returns every discovered or imported league, per-provider capability flags, acce
 
 Returns whether a live provider is configured and the health/quota state of every provider. Keyless mode returns a successful response with the explicit message “No live provider configured. CSV-imported data remains available.”
 
+## `GET /api/v1/forecasts?date=YYYY-MM-DD`
+
+Returns the latest valid pre-kickoff forecast for each stored match on the requested local date. Each item separates confirmed match fields from predicted fields and includes:
+
+- immutable prediction ID, generation source, generation time, and input cutoff;
+- model name/version, confidence tier, and data-quality status;
+- 1X2, expected goals, goal markets, BTTS, and likely scorelines when data is sufficient;
+- a probability-derived analyst headline and goal outlook;
+- the informational and responsible-gambling disclaimer.
+
+Post-kickoff predictions are excluded.
+
+## `GET /api/v1/forecasts/strongest?date=YYYY-MM-DD&limit=5`
+
+Returns up to 20 daily forecasts ranked by confidence, data quality, leading probability, and separation from the next-most-likely outcome. The ranking is comparative model intelligence—not a guarantee, betting recommendation, or displayed odds product.
+
+## `GET /api/v1/performance`
+
+Returns live performance by model version using only the latest valid stored pre-kickoff forecast per match and version. Metrics include outcome accuracy, log loss, multiclass Brier score, and calibration bins. Current model metadata also exposes the separately labelled chronological historical holdout results.
+
 ## `POST /predict`
 
-Creates and immutably stores a Phase 2 prediction for an existing match.
+Creates and immutably stores a manual prediction for an existing future scheduled match. Requests at or after kickoff, and requests for non-scheduled matches, return `409 prediction_closed`.
 
 ```json
 {
@@ -47,4 +67,8 @@ The Go API selects only finished same-league matches before the input cutoff, ca
 
 Thin-data responses use `status=fallback` with low confidence. Fewer than ten prior league matches return `status=insufficient_data` and no invented probabilities.
 
-Errors include `400 invalid_request`, `404 match_not_found`, `502 prediction_failed`, and `503 engine_unavailable`.
+Errors include `400 invalid_request`, `404 match_not_found`, `409 prediction_closed`, `502 prediction_failed`, and `503 engine_unavailable`.
+
+## Internal engine metadata
+
+`GET /model` on the internal FastAPI service returns the current model name, version, algorithm, parameters, and historical validation metadata. It is used for idempotent scheduled generation and is not a public bookmaker or odds endpoint.

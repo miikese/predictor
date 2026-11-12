@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"betpredictor/backend/internal/domain"
+	"betpredictor/backend/internal/forecast"
 	"betpredictor/backend/internal/repository"
 )
 
@@ -126,19 +127,32 @@ func Probe(ctx context.Context, providers []domain.Provider, today time.Time) []
 }
 
 type Scheduler struct {
-	syncer   *Syncer
-	interval time.Duration
-	logger   *slog.Logger
+	syncer              *Syncer
+	forecaster          forecastWindowGenerator
+	predictionDaysAhead int
+	interval            time.Duration
+	logger              *slog.Logger
 }
 
-func NewScheduler(syncer *Syncer, interval time.Duration, logger *slog.Logger) *Scheduler {
-	return &Scheduler{syncer: syncer, interval: interval, logger: logger}
+type forecastWindowGenerator interface {
+	GenerateWindow(context.Context, time.Time, time.Time) (forecast.WindowResult, error)
+}
+
+func NewScheduler(
+	syncer *Syncer,
+	forecaster forecastWindowGenerator,
+	predictionDaysAhead int,
+	interval time.Duration,
+	logger *slog.Logger,
+) *Scheduler {
+	return &Scheduler{
+		syncer: syncer, forecaster: forecaster, predictionDaysAhead: predictionDaysAhead,
+		interval: interval, logger: logger,
+	}
 }
 
 func (s *Scheduler) Run(ctx context.Context) {
-	if err := s.syncer.SyncAll(ctx); err != nil {
-		s.logger.Error("initial sync failed", "error", err)
-	}
+	s.runCycle(ctx, "initial")
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
@@ -146,9 +160,30 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := s.syncer.SyncAll(ctx); err != nil {
-				s.logger.Error("scheduled sync failed", "error", err)
-			}
+			s.runCycle(ctx, "scheduled")
 		}
 	}
+}
+
+func (s *Scheduler) runCycle(ctx context.Context, kind string) {
+	if err := s.syncer.SyncAll(ctx); err != nil {
+		s.logger.Error(kind+" sync failed", "error", err)
+	}
+	if s.forecaster == nil {
+		return
+	}
+	start := time.Now().UTC()
+	end := start.AddDate(0, 0, s.predictionDaysAhead)
+	result, err := s.forecaster.GenerateWindow(ctx, start, end)
+	if err != nil {
+		s.logger.Error(kind+" forecast generation failed", "error", err)
+		return
+	}
+	s.logger.Info(
+		kind+" forecast generation complete",
+		"candidates", result.Candidates,
+		"created", result.Created,
+		"skipped", result.Skipped,
+		"failed", result.Failed,
+	)
 }

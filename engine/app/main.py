@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 
 from app.evaluation import evaluate
-from app.models import predict
+from app.models import current_model, predict
 from app.schemas import EvaluationRequest, PredictionRequest
 
 app = FastAPI(title="BetPredictor Engine", version="0.1.0")
@@ -15,6 +15,11 @@ def health() -> dict[str, str]:
 @app.get("/ready")
 def ready() -> dict[str, str]:
     return {"status": "ready"}
+
+
+@app.get("/model")
+def model() -> dict:
+    return current_model()
 
 
 @app.post("/predict")

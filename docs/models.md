@@ -8,6 +8,8 @@ The Go API selects match history and passes it to the Python engine in each inte
 
 Each stored prediction records its model version, generation timestamp, input cutoff, dataset fingerprint, confidence, and data-quality status. Database triggers reject prediction updates and deletes.
 
+Model version 1.1.0 also exposes its leakage-safe 2,500-match validation metrics as model metadata. High confidence requires both adequate league/team samples and a historically validated model that beats the trivial baseline on log loss and Brier score. Probability size alone never determines confidence.
+
 ## Poisson baseline
 
 The baseline treats each team's goals as an independent Poisson count. Expected home and away goals are estimated from time-weighted home attack and opposing defence rates, with six-match smoothing toward the league's home and away scoring averages.
