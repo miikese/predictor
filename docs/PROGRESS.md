@@ -2,10 +2,18 @@
 
 ## Current summary
 
-- Done: real fixture ingestion was proven and corrected; 12,472 lawful provider results were backfilled with season-access auditing; cross-source duplicate reconciliation was fixed; Phase 2 Poisson, Dixon–Coles, Elo, fallbacks, immutable storage, `/predict`, Elo history, and rolling evaluation are implemented; model/API/README documentation is current.
-- Failed/unfinished: football-data.co.uk CSVs were not downloaded because the official free-data notice prohibits automated/AI training use. `BETPREDICTOR_PROMPT.md` was not present, and AGENTS.md did not contain the referenced enumerated statistical rules; the task's complete Phase 2 specification and explicit probability/leakage invariants were used instead. No Phase 3 work was started.
+- Done: Phase 2 remains complete and healthy. Phase 3 Step 1 audited every requested feature against the schema and stored rows in `docs/data-availability.md`; only recency/form, home/away splits, rest, congestion, head-to-head, and competition context are eligible.
+- Failed/unfinished: `BETPREDICTOR_PROMPT.md` is still absent, so the explicit Phase 3 list in the approved task is the specification. xG/xGA, shots, injuries, suspensions, lineups, and odds are unavailable and will not be fabricated. No lawful odds source is configured, so no odds table or feature will be added. Phase 3 model implementation and validation remain in progress; Phase 4 has not started.
 - Evaluation on 2,500 held-out real matches (log loss / Brier): baseline 1.06746 / 0.64559; Poisson 1.02357 / 0.61349; Dixon–Coles 0.99605 / 0.59444; Elo 1.00297 / 0.59867.
-- Decision needed next: decide whether to obtain a licence-compatible additional CSV dataset, whether the current fallback thresholds/model blend should be tuned further, and—only in a separate approved run—whether to authorize Phase 3.
+- Open decisions: retain only Phase 3 feature sets and an ensemble that improve the unchanged chronological holdout; decide from pre-holdout validation whether the available 12,472 matches justify including the ML candidate. Additional licensed data remains optional and is not required for this phase.
+
+## Phase 3 Step 1 — Data-availability audit
+
+- Confirmed 12,472 usable finished results across 13 provider-discovered competitions, spanning 2023-02-08 through 2026-11-08. All 12,482 stored fixtures currently have exact kickoff timestamps and populated round values.
+- Available inputs are results, scores, timestamps, competition/season/round context, and home/away identities. These support recency-weighted form, venue splits, rest days, fixture congestion, prior head-to-head, and competition context without approximation.
+- There are 3,632 distinct competition/team pairings in the historical results; 2,949 have at least two meetings. Head-to-head remains explicitly missing when no prior meeting exists.
+- No observation tables or fields exist for xG/xGA, shots, injuries, player suspensions, lineups, or odds. Provider capability flags are metadata only. Odds were explicitly skipped because no lawful source is configured; no odds table was added.
+- `BETPREDICTOR_PROMPT.md` was not found in the repository. The approved task's explicit Phase 3 feature list and data-honesty rules are being used as the specification.
 
 ## Task A — Real-data pipeline and empty-fixture diagnosis
 
