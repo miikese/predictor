@@ -12,6 +12,28 @@ curl localhost:8080/health
 
 Open <http://localhost:8080>. No provider key is required: the application starts in CSV mode and clearly reports that no live provider is configured.
 
+## Setting up after a fresh clone
+
+If the Docker CLI is installed but the system daemon is unavailable to your user, run the repository helper in a separate terminal:
+
+```sh
+cd /path/to/predictor
+./scripts/dev-docker.sh
+```
+
+The helper first uses a working system Docker daemon when one is available. Otherwise it installs pinned RootlessKit 2.3.5, the Docker 28.2.2 rootless helper, and Docker Compose 2.40.3 under your home directory, verifies their checksums, creates a `betpredictor-rootless` Docker context, and starts the daemon. Its binaries, cache, runtime state, logs, and Docker data all remain under `$HOME`; it does not require `sudo` or write runtime data to `/tmp`.
+
+Leave that terminal open while using the stack. In another terminal, verify the setup and start the application:
+
+```sh
+docker info
+docker compose version
+docker compose up -d --build
+curl localhost:8080/health
+```
+
+The helper requires the host Docker engine/client, `curl`, `tar`, `sha256sum`, unprivileged user namespaces, and the usual rootless prerequisites such as `newuidmap`, `newgidmap`, and `slirp4netns`. Copy `.env.example` to `.env` only when `.env` does not already exist; never overwrite configured provider keys.
+
 Chrome and other supporting browsers can install the site as an app from the in-page Install button or browser menu. Installation requires HTTPS in production (localhost is accepted for development). The application shell is available offline, but forecast APIs always remain live and are never served from the offline cache.
 
 The analyst desk supports previous/next-day navigation, team and league search, confidence filtering, responsive match cards, expected-goal and goal-market evidence, likely scorelines, immutable prediction traceability, and measured calibration. It never displays bookmaker odds or presents forecasts as guarantees.
